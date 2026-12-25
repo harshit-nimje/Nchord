@@ -152,7 +152,11 @@ jobs:
           KEYSTORE_FILE="${RUNNER_TEMP}/nchord-release-upload.jks"
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
             echo "Using permanent repository RELEASE_KEYSTORE_BASE64 secret for release signing."
-            KEYSTORE_B64=$(printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r' | sed 's/^[[:space:]]*RELEASE_KEYSTORE_BASE64=//' | tr -d '[:space:]')
+            # Accept a bare base64 string, one with the "RELEASE_KEYSTORE_BASE64=" prefix, or the whole pasted secrets file.
+            KEYSTORE_B64=$(printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]')
+            KEYSTORE_B64=${KEYSTORE_B64#*RELEASE_KEYSTORE_BASE64=}
+            KEYSTORE_B64=${KEYSTORE_B64%%STORE_PASSWORD=*}
+            KEYSTORE_B64=${KEYSTORE_B64%%KEY_PASSWORD=*}
             if ! printf '%s' "$KEYSTORE_B64" | base64 -d > "$KEYSTORE_FILE" 2>/dev/null; then
               echo "::error::RELEASE_KEYSTORE_BASE64 is not valid base64. It must be only the base64 text of the .jks — no 'RELEASE_KEYSTORE_BASE64=' prefix and no other lines."
               exit 1
