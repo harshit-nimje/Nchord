@@ -152,9 +152,16 @@ jobs:
           KEYSTORE_FILE="${RUNNER_TEMP}/nchord-release-upload.jks"
           if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
             echo "Using permanent repository RELEASE_KEYSTORE_BASE64 secret for release signing."
-            printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_FILE"
+            KEYSTORE_B64=$(printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '\r' | sed 's/^[[:space:]]*RELEASE_KEYSTORE_BASE64=//' | tr -d '[:space:]')
+            if ! printf '%s' "$KEYSTORE_B64" | base64 -d > "$KEYSTORE_FILE" 2>/dev/null; then
+              echo "::error::RELEASE_KEYSTORE_BASE64 is not valid base64. It must be only the base64 text of the .jks — no 'RELEASE_KEYSTORE_BASE64=' prefix and no other lines."
+              exit 1
+            fi
             # Validate alias 'upload' exists in the provided keystore before running Gradle
-            keytool -list -keystore "$KEYSTORE_FILE" -alias upload -storepass "$SECRET_STORE_PASSWORD" >/dev/null
+            if ! keytool -list -keystore "$KEYSTORE_FILE" -alias upload -storepass "$SECRET_STORE_PASSWORD" >/dev/null 2>&1; then
+              echo "::error::Could not open the release keystore with STORE_PASSWORD. STORE_PASSWORD must be the password the .jks was created with, and the keystore must contain alias 'upload'."
+              exit 1
+            fi
             echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
             echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
             echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
