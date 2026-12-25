@@ -157,6 +157,12 @@ jobs:
             KEYSTORE_B64=${KEYSTORE_B64#*RELEASE_KEYSTORE_BASE64=}
             KEYSTORE_B64=${KEYSTORE_B64%%STORE_PASSWORD=*}
             KEYSTORE_B64=${KEYSTORE_B64%%KEY_PASSWORD=*}
+            KEYSTORE_B64=$(printf '%s' "$KEYSTORE_B64" | tr -cd 'A-Za-z0-9+/=')
+            echo "RELEASE_KEYSTORE_BASE64: ${#KEYSTORE_B64} base64 chars after cleanup"
+            if [ "${#KEYSTORE_B64}" -lt 200 ]; then
+              echo "::error::RELEASE_KEYSTORE_BASE64 is too short (${#KEYSTORE_B64} chars). Paste the base64 text of nchord-upload-key.jks (about 5800 chars)."
+              exit 1
+            fi
             if ! printf '%s' "$KEYSTORE_B64" | base64 -d > "$KEYSTORE_FILE" 2>/dev/null; then
               echo "::error::RELEASE_KEYSTORE_BASE64 is not valid base64. It must be only the base64 text of the .jks — no 'RELEASE_KEYSTORE_BASE64=' prefix and no other lines."
               exit 1
