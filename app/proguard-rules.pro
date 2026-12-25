@@ -33,3 +33,6 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+
+# Enum names are persisted and read back with valueOf()
+-keepclassmembers enum com.example.** { *; }

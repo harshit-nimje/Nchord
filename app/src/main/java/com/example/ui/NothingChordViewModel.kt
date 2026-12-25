@@ -3,14 +3,12 @@ package com.example.ui
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
-import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.local.InAppDownloadManager
 import com.example.data.local.NothingChordDatabase
 import com.example.data.local.NothingPreferencesStore
-import com.example.data.model.ArtistInsightStat
 import com.example.data.model.AudioQualityTier
 import com.example.data.model.AudioSourceType
 import com.example.data.model.CollectionPageState
@@ -18,7 +16,6 @@ import com.example.data.model.CollectionPageType
 import com.example.data.model.GlyphSettings
 import com.example.data.model.HomeFeedFilter
 import com.example.data.model.InsightsSnapshot
-import com.example.data.model.LyricLine
 import com.example.data.model.RecentGridTile
 import com.example.data.model.RecentTileKind
 import com.example.data.model.RepeatModeState
@@ -32,7 +29,12 @@ import com.example.data.repository.NothingMusicRepository
 import com.example.data.repository.PinToggleOutcome
 import com.example.player.AudioEngineState
 import com.example.player.NothingAudioEngine
-import java.util.Calendar
+import com.example.domain.HomeUiSlice
+import com.example.domain.InsightsUiSlice
+import com.example.domain.buildHomeTiles
+import com.example.domain.buildInsightsSnapshot
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -48,201 +50,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-
-enum class NothingTab(val route: String) {
-    HOME("route_home"),
-    SEARCH("route_search"),
-    LIBRARY("route_library"),
-    SOURCES("route_sources")
-}
-
-enum class SearchFilter(val label: String) {
-    ALL("All"),
-    SONGS("Songs"),
-    PLAYLISTS("Playlists")
-}
-
-@Immutable
-data class MoodChannel(
-    val id: String,
-    val label: String,
-    val artistSeeds: List<String>,
-    val releaseSeeds: List<String>,
-    val playlistSeeds: List<Pair<String, String>>
-)
-
-val DEFAULT_MOOD_CHANNELS = listOf(
-    MoodChannel(
-        id = "foryou",
-        label = "For You",
-        artistSeeds = listOf("The Weeknd", "Daft Punk", "Tame Impala", "Frank Ocean", "Fred again.."),
-        releaseSeeds = listOf("Daft Punk Random Access Memories", "Tame Impala Currents", "The Weeknd Dawn FM", "Justice Hyperdrama"),
-        playlistSeeds = listOf(
-            "After Hours Rotation::The Weeknd|Kavinsky|Gesaffelstein|Daft Punk" to "For You",
-            "Indie Psych Signals::Tame Impala|MGMT|Empire of the Sun|Gorillaz" to "Daily Mix",
-            "Warehouse Pulse::Fred again..|Disclosure|Kaytranada|Justice" to "Club",
-            "Midnight Velvet::Frank Ocean|SZA|Daniel Caesar|Joji" to "Late Night"
-        )
-    ),
-    MoodChannel(
-        id = "synth",
-        label = "Synthwave",
-        artistSeeds = listOf("Kavinsky", "The Midnight", "M83", "Gesaffelstein", " Gunship"),
-        releaseSeeds = listOf("Kavinsky OutRun", "M83 Hurry Up We're Dreaming", "The Weeknd After Hours", "Justice Cross"),
-        playlistSeeds = listOf(
-            "Nightcall Outrun::Kavinsky|The Midnight|M83|College" to "Synthwave",
-            "Analog Chrome::Daft Punk|Justice|SebastiAn|Röyksopp" to "Analog",
-            "Dark Clubbing::Gesaffelstein|Boy Harsher|Perturbator|Carpenter Brut" to "Midnight",
-            "Neon Horizon::FM-84|Timecop1983|Gunship|Chromatics" to "Neon"
-        )
-    ),
-    MoodChannel(
-        id = "electronic",
-        label = "Electronic",
-        artistSeeds = listOf("Fred again..", "Disclosure", "RÜFÜS DU SOL", "Kaytranada", "Bicep"),
-        releaseSeeds = listOf("Disclosure Settle", "Kaytranada 99.9%", "Bicep Isles", "ODESZA A Moment Apart"),
-        playlistSeeds = listOf(
-            "Boiler Room Energy::Fred again..|Four Tet|Skrillex|Overmono" to "Club",
-            "UK Garage & House::Disclosure|Sammy Virji|Interplanetary Criminal|Conducta" to "Warehouse",
-            "Melodic Afterhours::RÜFÜS DU SOL|Bicep|Lane 8|Ben Böhmer" to "Afterhours",
-            "Future Bounce::Kaytranada|SG Lewis|Channel Tres|Franc Moody" to "Groove"
-        )
-    ),
-    MoodChannel(
-        id = "indie",
-        label = "Alt & Indie",
-        artistSeeds = listOf("Tame Impala", "Arctic Monkeys", "Radiohead", "The Strokes", "Beach House"),
-        releaseSeeds = listOf("Arctic Monkeys AM", "Radiohead In Rainbows", "The Strokes Is This It", "Beach House Bloom"),
-        playlistSeeds = listOf(
-            "Modern Indie Icons::Tame Impala|Arctic Monkeys|The Strokes|Phoenix" to "Indie",
-            "Dream Pop Haze::Beach House|Cocteau Twins|Slowdive|Men I Trust" to "Atmospheric",
-            "Art Rock Essentials::Radiohead|Gorillaz|LCD Soundsystem|Interpol" to "Guitar",
-            "Golden Hour Indie::Mac DeMarco|Clairo|Wallows|Balu Brigada" to "Editorial"
-        )
-    ),
-    MoodChannel(
-        id = "hiphop",
-        label = "Hip-Hop",
-        artistSeeds = listOf("Kendrick Lamar", "Travis Scott", "Metro Boomin", "Tyler, The Creator", "Kanye West"),
-        releaseSeeds = listOf("Kendrick Lamar DAMN", "Metro Boomin Heroes & Villains", "Travis Scott ASTROWORLD", "Tyler The Creator IGOR"),
-        playlistSeeds = listOf(
-            "Vanguard Bars::Kendrick Lamar|J. Cole|Pusha T|Denzel Curry" to "Hip-Hop",
-            "808 Architecture::Metro Boomin|Travis Scott|Future|Don Toliver" to "Heavy Bass",
-            "Alt Rap Vision::Tyler, The Creator|A\$AP Rocky|Kid Cudi|Vince Staples" to "Lyrical",
-            "Late Night Cypher::21 Savage|Drake|Baby Keem|JID" to "Rotation"
-        )
-    ),
-    MoodChannel(
-        id = "rnb",
-        label = "R&B",
-        artistSeeds = listOf("Frank Ocean", "SZA", "Brent Faiyaz", "Daniel Caesar", "Steve Lacy"),
-        releaseSeeds = listOf("SZA SOS", "Frank Ocean Channel Orange", "Daniel Caesar Freudian", "Steve Lacy Gemini Rights"),
-        playlistSeeds = listOf(
-            "Alt R&B Spectrum::Frank Ocean|SZA|Steve Lacy|Blood Orange" to "Alt R&B",
-            "After Midnight::Brent Faiyaz|Bryson Tiller|6LACK|PARTYNEXTDOOR" to "Velvet",
-            "Warm Neo-Soul::Daniel Caesar|Anderson .Paak|Kali Uchis| Cleo Sol" to "Warm",
-            "Silk & Sub-Bass::The Weeknd|Miguel|Giveon|H.E.R." to "Smooth"
-        )
-    ),
-    MoodChannel(
-        id = "lofi",
-        label = "Lo-Fi",
-        artistSeeds = listOf("Nujabes", "Joji", "Cigarettes After Sex", "J Dilla", "Khruangbin"),
-        releaseSeeds = listOf("Nujabes Modal Soul", "Joji BALLADS 1", "Khruangbin Con Todo El Mundo", "Cigarettes After Sex"),
-        playlistSeeds = listOf(
-            "Analog Tape Study::Nujabes|J Dilla|uyama hiroto|Idealism" to "Focus",
-            "Midnight Rain::Joji|Cigarettes After Sex|d4vd|keshi" to "Calm",
-            "Warm Vinyl Grooves::Khruangbin|Tom Misch|FKJ| Yussef Dayes" to "Instrumental",
-            "Static & Sleep::Brian Eno|Aphex Twin|Boards of Canada|Tycho" to "Ambient"
-        )
-    ),
-    MoodChannel(
-        id = "rock",
-        label = "Rock",
-        artistSeeds = listOf("Deftones", "Linkin Park", "Muse", "Pink Floyd", "Nirvana"),
-        releaseSeeds = listOf("Deftones White Pony", "Pink Floyd Dark Side of the Moon", "Linkin Park Meteora", "Nirvana Nevermind"),
-        playlistSeeds = listOf(
-            "Heavy Shoegaze::Deftones|Loathe|Superheaven|My Bloody Valentine" to "Distortion",
-            "Stadium Voltage::Muse|Linkin Park|Queens of the Stone Age|Foo Fighters" to "Anthems",
-            "Analog Prog Classics::Pink Floyd|Led Zeppelin|Fleetwood Mac|David Bowie" to "Analog",
-            "90s Grunge & Alt::Nirvana|Soundgarden|Smashing Pumpkins|Pearl Jam" to "Stage"
-        )
-    ),
-    MoodChannel(
-        id = "pop",
-        label = "Pop",
-        artistSeeds = listOf("Billie Eilish", "Charli xcx", "Dua Lipa", "Post Malone", "Lorde"),
-        releaseSeeds = listOf("Billie Eilish HIT ME HARD AND SOFT", "Charli xcx BRAT", "Dua Lipa Future Nostalgia", "Lorde Melodrama"),
-        playlistSeeds = listOf(
-            "Club Pop Vanguard::Charli xcx|Troye Sivan|Caroline Polachek|PinkPantheress" to "Fresh",
-            "Dark Alt-Pop::Billie Eilish|Lorde|Lana Del Rey|Olivia Rodrigo" to "Trending",
-            "Nu-Disco Pop::Dua Lipa|Sabrina Carpenter|Chappell Roan|Kylie Minogue" to "Upbeat",
-            "Widescreen Hooks::Post Malone|Harry Styles|Taylor Swift|Benson Boone" to "Rotation"
-        )
-    )
-)
-
-@Immutable
-data class NothingUiState(
-    val activeTab: NothingTab = NothingTab.HOME,
-    val isFullPlayerOpen: Boolean = false,
-    val isAccountPageOpen: Boolean = false,
-    val homeFeedFilter: HomeFeedFilter = HomeFeedFilter.ALL,
-    val selectedMoodId: String = DEFAULT_MOOD_CHANNELS.first().id,
-    val activeMoodLabel: String = DEFAULT_MOOD_CHANNELS.first().label,
-    val suggestedPlaylists: List<SuggestedPlaylist> = emptyList(),
-    val spotifyCratePlaylists: List<SuggestedPlaylist> = emptyList(),
-    val ytmSessionPlaylists: List<SuggestedPlaylist> = emptyList(),
-    val vinylPressingPlaylists: List<SuggestedPlaylist> = emptyList(),
-    val featuredTracks: List<TrackItem> = emptyList(),
-    val moodTracks: List<TrackItem> = emptyList(),
-    val isDiscoverLoading: Boolean = true,
-    val isMoodRefreshing: Boolean = false,
-    val discoverError: String? = null,
-
-    // Universal Collection Stack (Playlists, Albums, Artists)
-    val collectionStack: List<CollectionPageState> = emptyList(),
-
-    // Search
-    val searchQuery: String = "",
-    val searchFilter: SearchFilter = SearchFilter.ALL,
-    val searchUseSpotify: Boolean = false,
-    val searchResults: List<TrackItem> = emptyList(),
-    val searchPlaylistsResults: List<SuggestedPlaylist> = emptyList(),
-    val isSearching: Boolean = false,
-    val searchError: String? = null,
-    val searchNotice: String? = null,
-    val searchKeyboardRequestNonce: Int = 0,
-
-    // Spotify & External Sync
-    val spotifyProfile: SpotifyProfileState = SpotifyProfileState(),
-    val spotifyPlaylists: List<SpotifyPlaylistSummary> = emptyList(),
-    val spotifyTopTracks: List<TrackItem> = emptyList(),
-    val isSpotifyLoading: Boolean = false,
-    val spotifyStatusBanner: String? = null,
-
-    val localImportedTracks: List<TrackItem> = emptyList(),
-
-    // Playback Queue, Sleep Timer & Lyrics
-    val queue: List<TrackItem> = emptyList(),
-    val currentQueueIndex: Int = -1,
-    val shuffleEnabled: Boolean = false,
-    val repeatMode: RepeatModeState = RepeatModeState.OFF,
-    val sleepTimerRemainingMinutes: Int? = null, // -1 means End of Track
-    val lyrics: List<LyricLine> = emptyList(),
-    val isLyricsLoading: Boolean = false,
-    val lyricsOffsetMs: Long = 0L,
-
-    // Extended Long-Press Context Menu & Add-to-Playlist Sheets
-    val contextMenuTrack: TrackItem? = null,
-    val contextMenuPlaylistId: String? = null,
-    val addToPlaylistTargetTrack: TrackItem? = null,
-
-    val feedbackMessage: String? = null
-) {
-    val activeCollectionPage: CollectionPageState?
-        get() = collectionStack.lastOrNull()
-}
 
 class NothingChordViewModel(
     private val appContext: Context,
@@ -381,7 +188,7 @@ class NothingChordViewModel(
             spotifyTopArtists = spArtists,
             spotifyTopTracks = spTopTracks
         )
-    }.stateIn(
+    }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = com.example.domain.UserTasteProfile()
@@ -414,19 +221,6 @@ class NothingChordViewModel(
         initialValue = ScrobblerConfigAndState()
     )
 
-    private data class HomeUiSlice(
-        val firstMoodArtwork: String,
-        val spotifyPlaylists: List<SpotifyPlaylistSummary>,
-        val curatedPlaylists: List<SuggestedPlaylist>,
-        val hiddenKeys: Set<String>
-    )
-
-    private data class InsightsUiSlice(
-        val spotifyTopArtistNames: List<String>,
-        val artworkTracks: List<TrackItem>,
-        val fallbackTopTrack: TrackItem?
-    )
-
     private val homeUiSliceFlow = combine(
         _uiState,
         repository.hiddenHomePlaylistKeysFlow
@@ -457,109 +251,8 @@ class NothingChordViewModel(
         userPlaylists,
         homeUiSliceFlow
     ) { recentCols, saved, downloaded, userPls, slice ->
-        val tiles = ArrayList<RecentGridTile>(8)
-        val seenIds = HashSet<String>()
-        val hidden = slice.hiddenKeys
-
-        fun isHiddenTile(tile: RecentGridTile): Boolean {
-            if (tile.id in hidden) return true
-            if (tile.referenceId.isNotBlank() && tile.referenceId in hidden) return true
-            return false
-        }
-
-        fun addUnique(tile: RecentGridTile) {
-            if (!isHiddenTile(tile) && tiles.size < 8 && seenIds.add(tile.id)) {
-                tiles.add(tile)
-            }
-        }
-
-        // 1. Always surface Liked Songs & On Repeat or Offline Vault when populated, plus latest played playlists
-        recentCols.forEach { addUnique(it) }
-
-        addUnique(
-            RecentGridTile(
-                id = "smart_saved",
-                title = "Liked Songs",
-                subtitle = "${saved.size} saved",
-                artworkUrl = saved.firstOrNull()?.artworkUrl.orEmpty(),
-                mosaicUrls = saved.mapNotNull { it.artworkUrl.takeIf(String::isNotBlank) }.distinct().take(4),
-                kind = RecentTileKind.LIKED_SONGS
-            )
-        )
-
-        addUnique(
-            RecentGridTile(
-                id = "smart_on_repeat",
-                title = "On Repeat",
-                subtitle = "Heavy rotation",
-                artworkUrl = slice.firstMoodArtwork,
-                kind = RecentTileKind.ON_REPEAT
-            )
-        )
-
-        if (downloaded.isNotEmpty()) {
-            addUnique(
-                RecentGridTile(
-                    id = "smart_downloads",
-                    title = "Offline Vault",
-                    subtitle = "${downloaded.size} downloaded",
-                    artworkUrl = downloaded.firstOrNull()?.artworkUrl.orEmpty(),
-                    mosaicUrls = downloaded.mapNotNull { it.artworkUrl.takeIf(String::isNotBlank) }.distinct().take(4),
-                    kind = RecentTileKind.DOWNLOADS
-                )
-            )
-        }
-
-        userPls.take(4).forEach { pl ->
-            addUnique(
-                RecentGridTile(
-                    id = "upl_${pl.id}",
-                    title = pl.name,
-                    subtitle = "${pl.trackCount} tracks",
-                    artworkUrl = pl.coverArtworkUrl,
-                    mosaicUrls = pl.mosaicUrls,
-                    kind = RecentTileKind.USER_PLAYLIST,
-                    referenceId = pl.id,
-                    isPinned = pl.isPinned
-                )
-            )
-        }
-
-        slice.spotifyPlaylists.take(4).forEach { sp ->
-            addUnique(
-                RecentGridTile(
-                    id = "sp_${sp.id}",
-                    title = sp.name,
-                    subtitle = sp.ownerName,
-                    artworkUrl = sp.imageUrl.orEmpty(),
-                    kind = RecentTileKind.SPOTIFY_PLAYLIST,
-                    referenceId = sp.id
-                )
-            )
-        }
-
-        slice.curatedPlaylists.forEach { cur ->
-            addUnique(
-                RecentGridTile(
-                    id = "cur_${cur.id}",
-                    title = cur.title,
-                    subtitle = cur.badge,
-                    artworkUrl = cur.artworkUrl,
-                    kind = RecentTileKind.CURATED_PLAYLIST,
-                    referenceId = cur.id
-                )
-            )
-        }
-
-        // Ensure clean even count (4, 6, or 8 tiles for 2-column × 2–4 rows layout)
-        val count = tiles.size
-        when {
-            count >= 8 -> tiles.take(8)
-            count >= 6 -> tiles.take(6)
-            count >= 4 -> tiles.take(4)
-            else -> tiles
-        }
-    }.stateIn(
+        buildHomeTiles(recentCols, saved, downloaded, userPls, slice)
+    }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = emptyList()
@@ -572,171 +265,8 @@ class NothingChordViewModel(
         scrobblerState,
         insightsUiSliceFlow
     ) { scrobbles, downloads, saved, scrobbler, slice ->
-        val localPlays = scrobbles.size
-        val totalPlays = maxOf(localPlays, scrobbler.remotePlayCount)
-        val localMinutes = scrobbles.sumOf { it.durationMs.coerceAtLeast(60_000L) } / 60_000L
-        val effectiveMinutes = if (scrobbler.remotePlayCount > localPlays) {
-            localMinutes + ((scrobbler.remotePlayCount - localPlays) * 3L)
-        } else {
-            localMinutes
-        }
-        val offlinePlays = scrobbles.count { it.isOfflinePlay }
-
-        // 24-hour listening matrix
-        val hourCounts = IntArray(24)
-        val dayKeys = HashSet<Int>()
-        val cal = Calendar.getInstance()
-        scrobbles.forEach { s ->
-            cal.timeInMillis = s.playedAt
-            val h = cal.get(Calendar.HOUR_OF_DAY).coerceIn(0, 23)
-            hourCounts[h]++
-            dayKeys.add(cal.get(Calendar.YEAR) * 400 + cal.get(Calendar.DAY_OF_YEAR))
-        }
-        val maxHourVal = (hourCounts.maxOrNull() ?: 1).coerceAtLeast(1)
-        val peakHour = if (scrobbles.isNotEmpty()) {
-            hourCounts.indices.maxByOrNull { hourCounts[it] } ?: 22
-        } else 22
-        val hourlyNormalized = hourCounts.map { cnt ->
-            (cnt.toFloat() / maxHourVal.toFloat()).coerceIn(0f, 1f)
-        }
-
-        val archetype = when (peakHour) {
-            in 0..4 -> "MIDNIGHT VINYLIST"
-            in 5..10 -> "DAWN SELECTOR"
-            in 11..16 -> "DAYLIGHT ARCHIVIST"
-            in 17..20 -> "GOLDEN HOUR CRATE"
-            else -> "NOCTURNAL ANALOG"
-        }
-
-        // Merge local artist plays + remote scrobbler top artists + Spotify top artists
-        val artistArtworkMap = HashMap<String, String>()
-        scrobbles.forEach { s ->
-            val primary = s.artist.substringBefore(",").trim()
-            if (primary.isNotBlank() && s.artworkUrl.isNotBlank() && !artistArtworkMap.containsKey(primary)) {
-                artistArtworkMap[primary] = s.artworkUrl
-            }
-        }
-        (slice.artworkTracks + downloads + saved).forEach { t ->
-            val primary = t.artist.substringBefore(",").trim()
-            if (primary.isNotBlank() && t.artworkUrl.isNotBlank() && !artistArtworkMap.containsKey(primary)) {
-                artistArtworkMap[primary] = t.artworkUrl
-            }
-        }
-
-        val artistPlayCounts = linkedMapOf<String, Int>()
-        val artistDurationMs = HashMap<String, Long>()
-        scrobbles.forEach { s ->
-            val primary = s.artist.substringBefore(",").trim().ifBlank { "Artist" }
-            artistPlayCounts[primary] = (artistPlayCounts[primary] ?: 0) + 1
-            artistDurationMs[primary] = (artistDurationMs[primary] ?: 0L) + s.durationMs.coerceAtLeast(180_000L)
-        }
-        scrobbler.remoteTopArtists.forEach { (name, count) ->
-            val clean = name.trim()
-            if (clean.isNotBlank()) {
-                artistPlayCounts[clean] = maxOf(artistPlayCounts[clean] ?: 0, count)
-            }
-        }
-        if (artistPlayCounts.isEmpty()) {
-            slice.spotifyTopArtistNames.forEachIndexed { idx, name ->
-                artistPlayCounts[name] = (12 - idx * 2).coerceAtLeast(2)
-            }
-        }
-
-        val topArtists = artistPlayCounts.entries
-            .sortedByDescending { it.value }
-            .take(5)
-            .map { (name, plays) ->
-                val mins = ((artistDurationMs[name] ?: (plays * 205_000L)) / 60_000L).toInt().coerceAtLeast(plays * 3)
-                ArtistInsightStat(
-                    name = name,
-                    playCount = plays,
-                    minutes = mins,
-                    artworkUrl = artistArtworkMap[name].orEmpty()
-                )
-            }
-
-        val topTrackGroup = scrobbles.groupBy { it.trackId }.maxByOrNull { it.value.size }
-        val topTrack = topTrackGroup?.value?.firstOrNull()?.let { s ->
-            TrackItem(
-                id = s.trackId,
-                title = s.title,
-                artist = s.artist,
-                album = s.album,
-                artworkUrl = s.artworkUrl,
-                audioStreamUrl = s.audioStreamUrl,
-                durationMs = s.durationMs,
-                sourceType = runCatching { AudioSourceType.valueOf(s.sourceTypeName) }
-                    .getOrDefault(AudioSourceType.YTM_ADFREE)
-            )
-        } ?: slice.fallbackTopTrack
-
-        val streakDays = dayKeys.size.coerceAtLeast(if (totalPlays > 0) 1 else 0)
-        val nightPlays = (20..23).sumOf { hourCounts[it] } + (0..4).sumOf { hourCounts[it] }
-        val nightSharePercent = if (localPlays > 0) {
-            ((nightPlays.toFloat() / localPlays.toFloat()) * 100f).toInt().coerceIn(0, 100)
-        } else {
-            58
-        }
-
-        val durationPool = if (scrobbles.isNotEmpty()) {
-            scrobbles.map { it.durationMs.coerceIn(60_000L, 900_000L) }
-        } else {
-            (saved + downloads + slice.artworkTracks).map { it.durationMs.coerceIn(90_000L, 900_000L) }
-        }
-        val avgTrackDurationSec = if (durationPool.isNotEmpty()) {
-            ((durationPool.sum() / durationPool.size) / 1000L).toInt().coerceIn(90, 900)
-        } else {
-            214
-        }
-
-        val uniqueCount = artistPlayCounts.size
-        val spinsPerArtist = if (uniqueCount > 0) {
-            totalPlays.toFloat() / uniqueCount.toFloat()
-        } else 1.4f
-        val replayLoyaltyPercent = if (totalPlays > 0) {
-            (((spinsPerArtist - 1f) / 4.2f) * 82f + 18f).toInt().coerceIn(14, 98)
-        } else {
-            42
-        }
-        val immersionScorePercent = (((avgTrackDurationSec - 130f) / 150f) * 78f + 20f)
-            .toInt()
-            .coerceIn(18, 97)
-        val vaultAutonomyPercent = if (totalPlays > 0 || saved.isNotEmpty() || downloads.isNotEmpty()) {
-            val offlineRatioBoost = if (totalPlays > 0) ((offlinePlays.toFloat() / totalPlays.toFloat()) * 48f).toInt() else 0
-            (16 + saved.size * 3 + downloads.size * 8 + offlineRatioBoost).coerceIn(16, 98)
-        } else {
-            24
-        }
-        val activeHourSlots = hourCounts.count { it > 0 }
-        val cadenceConsistencyPercent = if (totalPlays > 0) {
-            (22 + streakDays * 14 + activeHourSlots * 4).coerceIn(24, 98)
-        } else {
-            36
-        }
-
-        InsightsSnapshot(
-            totalMinutes = effectiveMinutes,
-            totalPlays = totalPlays,
-            offlinePlays = offlinePlays,
-            downloadedTracksCount = downloads.size,
-            savedTracksCount = saved.size,
-            uniqueArtistsCount = uniqueCount,
-            streakDays = streakDays,
-            peakHour = peakHour,
-            collectorArchetype = archetype,
-            hourlyMatrix = hourlyNormalized,
-            hourlyPlayCounts = hourCounts.toList(),
-            topArtists = topArtists,
-            topTrack = topTrack,
-            topTrackPlays = topTrackGroup?.value?.size ?: if (topTrack != null) 1 else 0,
-            avgTrackDurationSec = avgTrackDurationSec,
-            nightSharePercent = nightSharePercent,
-            replayLoyaltyPercent = replayLoyaltyPercent,
-            immersionScorePercent = immersionScorePercent,
-            vaultAutonomyPercent = vaultAutonomyPercent,
-            cadenceConsistencyPercent = cadenceConsistencyPercent
-        )
-    }.stateIn(
+        buildInsightsSnapshot(scrobbles, downloads, saved, scrobbler, slice)
+    }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = InsightsSnapshot()
