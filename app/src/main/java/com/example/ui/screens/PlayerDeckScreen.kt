@@ -1789,7 +1789,8 @@ private fun SyncedLyricsStage(
     }
 
     val isTimeSynced = remember(lyrics) { lyrics.first().isSynced }
-    val effectivePosMs = (currentPosMs + lyricsOffsetMs).coerceAtLeast(0L)
+    // Lead by 150ms so the line is already lit when the voice starts.
+    val effectivePosMs = (currentPosMs + lyricsOffsetMs + 150L).coerceAtLeast(0L)
 
     val listState = rememberLazyListState()
     val activeIdx by remember(lyrics, effectivePosMs, isTimeSynced) {

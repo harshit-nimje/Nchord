@@ -633,9 +633,7 @@ object TasteAndSearchRankingEngine {
     }
 
     internal fun normalizeText(input: String): String {
-        return input
-            .lowercase()
-            .replace(Regex("[^a-z0-9\\s]"), " ")
+        return foldText(input)
             .replace(Regex("\\s+"), " ")
             .trim()
     }

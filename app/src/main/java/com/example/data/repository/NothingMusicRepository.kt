@@ -1294,26 +1294,14 @@ class NothingMusicRepository(
             val ranked = candidates.sortedByDescending { scoreCandidate(it) }
             for (cand in ranked) {
                 val rawSynced = cand.syncedLyrics
-                if (!rawSynced.isNullOrBlank()) {
+                // Timings from a different-length cut drift badly; show plain text instead.
+                val sameCut = durationSec <= 25 || cand.duration == null ||
+                    kotlin.math.abs(cand.duration - durationSec) <= 8.0
+                if (!rawSynced.isNullOrBlank() && sameCut) {
                     val parsed = parseLrcTimestamps(rawSynced)
                     if (parsed.size >= 3) {
-                        // Gentle tempo/cadence alignment if LRC duration slightly differs (1.5s..6s) due to remaster mastering rate
-                        val candDurMs = ((cand.duration ?: 0.0) * 1000.0).toLong()
-                        val aligned = if (durationMs > 45_000L && candDurMs > 45_000L) {
-                            val diffMs = kotlin.math.abs(durationMs - candDurMs)
-                            val ratio = durationMs.toDouble() / candDurMs.toDouble()
-                            if (diffMs in 1_800L..6_500L && ratio in 0.96..1.04) {
-                                parsed.map { line ->
-                                    line.copy(timestampMs = (line.timestampMs * ratio).toLong().coerceAtLeast(0L))
-                                }
-                            } else {
-                                parsed
-                            }
-                        } else {
-                            parsed
-                        }
-                        lyricsCache.put(cacheKey, aligned)
-                        return@withContext aligned
+                        lyricsCache.put(cacheKey, parsed)
+                        return@withContext parsed
                     }
                 }
             }

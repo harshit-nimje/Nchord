@@ -1,5 +1,6 @@
 package com.example.data.remote
 
+import com.example.domain.foldText
 import android.annotation.SuppressLint
 import android.util.Base64
 import android.util.LruCache
@@ -13,6 +14,8 @@ import java.net.URLEncoder
 import javax.crypto.Cipher
 import javax.crypto.spec.SecretKeySpec
 import kotlin.math.abs
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -178,14 +181,12 @@ object FullStreamEngine {
             val saavnTracks = saavnDeferred.await()
             val ytmTracks = innerTubeDeferred.await()
 
-            val rawPool = if (saavnTracks.isNotEmpty() && qualityTier != AudioQualityTier.YTM_NORMAL) {
-                saavnTracks + ytmTracks
-            } else if (ytmTracks.isNotEmpty()) {
-                // Even in YTM Standard mode, prefer official studio releases over covers/acoustic
-                saavnTracks + ytmTracks
-            } else {
-                val mirror = runCatching { searchSaavnMirror(query, limit + 4) }.getOrDefault(emptyList())
-                if (mirror.isNotEmpty()) mirror else searchPipedFallback(query, limit, customPipedNode)
+            // Interleave so one source's top hit isn't ranked below the other's 28th.
+            val both = (0 until maxOf(saavnTracks.size, ytmTracks.size)).flatMap {
+                listOfNotNull(saavnTracks.getOrNull(it), ytmTracks.getOrNull(it))
+            }
+            val rawPool = both.ifEmpty {
+                searchSaavnMirror(query, limit + 4).ifEmpty { searchPipedFallback(query, limit, customPipedNode) }
             }
 
             rankSearchResultsForCanonicalOriginals(
@@ -768,6 +769,10 @@ object FullStreamEngine {
     ): ResolvedStreamResult? {
         val preferred = adaptSaavnUrlForTier(rawUrl, qualityTier)
         val candidates = LinkedHashSet<String>()
+        // Catalog often has a 320k file even when the listed URL is 160k; verification steps down if not.
+        if (qualityTier == AudioQualityTier.STUDIO_320 || qualityTier == AudioQualityTier.LOSSLESS_LDAC) {
+            candidates.add(SAAVN_BITRATE_REGEX.replace(preferred) { "_320.${it.groupValues[2]}" })
+        }
         candidates.add(preferred)
         val match = SAAVN_BITRATE_REGEX.find(preferred)
         if (match != null) {
@@ -786,7 +791,27 @@ object FullStreamEngine {
         return null
     }
 
+    // Blocking HTTP calls ignore cancellation, so they run here and nobody has to wait for the losers.
+    private val resolveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     suspend fun resolveFullLengthStream(
+        track: TrackItem,
+        qualityTier: AudioQualityTier = AudioQualityTier.LOSSLESS_LDAC,
+        customPipedNode: String? = null,
+        forceAlternate: Boolean = false,
+        attemptIndex: Int = if (forceAlternate) 1 else 0
+    ): ResolvedStreamResult {
+        val job = resolveScope.async {
+            resolveFromSources(track, qualityTier, customPipedNode, forceAlternate, attemptIndex)
+        }
+        return try {
+            withTimeoutOrNull(15_000L) { job.await() } ?: ResolvedStreamResult(null, track.durationMs)
+        } finally {
+            job.cancel()
+        }
+    }
+
+    private suspend fun resolveFromSources(
         track: TrackItem,
         qualityTier: AudioQualityTier = AudioQualityTier.LOSSLESS_LDAC,
         customPipedNode: String? = null,
@@ -846,11 +871,10 @@ object FullStreamEngine {
         val hadDirectSaavnUrl = !existingUrl.isNullOrBlank() && existingUrl.contains("saavncdn.com")
 
         // 2. Race Lossless FLAC, Official Catalog CDN, & Verified YouTube Music concurrently (zero sequential bottleneck!)
-        val resolved: ResolvedStreamResult = coroutineScope {
-            val dabStudioJob = async {
+        val resolved: ResolvedStreamResult = run {
+            val dabStudioJob = resolveScope.async {
                 if (effectiveAttempt <= 1) {
-                    withTimeoutOrNull(2_400L) {
-                        runCatching {
+                    runCatching {
                             probeDabStudioCatalogStream(
                                 title = track.title,
                                 artist = track.artist,
@@ -858,11 +882,10 @@ object FullStreamEngine {
                                 fallbackDurationMs = track.durationMs,
                                 preferLosslessFlac = true
                             )
-                        }.getOrNull()
-                    }
+                    }.getOrNull()
                 } else null
             }
-            val saavnJob = async {
+            val saavnJob = resolveScope.async {
                 if (effectiveAttempt == 0 && hadDirectSaavnUrl && !existingUrl.isNullOrBlank()) {
                     resolveVerifiedSaavnStream(existingUrl, track.durationMs, qualityTier)
                         ?: runCatching {
@@ -888,7 +911,7 @@ object FullStreamEngine {
                     }.getOrNull()
                 }
             }
-            val innerTubeJob = async {
+            val innerTubeJob = resolveScope.async {
                 runCatching {
                     val vid = if (effectiveAttempt >= 1 && !track.youtubeVideoId.isNullOrBlank() && !hadDirectSaavnUrl) {
                         findCanonicalInnerTubeVideoId(
@@ -916,13 +939,13 @@ object FullStreamEngine {
 
             val primary = when {
                 qualityTier == AudioQualityTier.LOSSLESS_LDAC && effectiveAttempt == 0 -> {
-                    dabStudioJob.await() ?: saavnJob.await() ?: innerTubeJob.await()
+                    withTimeoutOrNull(2_400L) { dabStudioJob.await() } ?: saavnJob.await() ?: innerTubeJob.await()
                 }
                 preferYtmFirst -> {
-                    innerTubeJob.await() ?: saavnJob.await() ?: dabStudioJob.await()
+                    innerTubeJob.await() ?: saavnJob.await() ?: withTimeoutOrNull(2_400L) { dabStudioJob.await() }
                 }
                 else -> {
-                    saavnJob.await() ?: innerTubeJob.await() ?: dabStudioJob.await()
+                    saavnJob.await() ?: innerTubeJob.await() ?: withTimeoutOrNull(2_400L) { dabStudioJob.await() }
                 }
             }
 
@@ -980,11 +1003,9 @@ object FullStreamEngine {
                 val candidates = searchSaavnDirect(q, limit = 14, qualityTier = qualityTier).ifEmpty {
                     searchSaavnMirror(q, limit = 14)
                 }
-                val artistToken = normalizeComparableText(cleanArtist).split(" ").firstOrNull { it.length >= 3 }
-                val filtered = if (q == cleanTitle && artistToken != null) {
-                    candidates.filter { normalizeComparableText(it.artist).contains(artistToken) }.ifEmpty { candidates }
-                } else {
-                    candidates
+                // Never substitute a different song: title and artist must both match.
+                val filtered = candidates.filter {
+                    pickBestCanonicalTrack(listOf(it), track.title, track.artist, minimumScore = 100) != null
                 }
                 found = filtered.firstNotNullOfOrNull { best ->
                     val u = best.audioStreamUrl ?: return@firstNotNullOfOrNull null
@@ -1716,7 +1737,7 @@ object FullStreamEngine {
             targetAlbum = album,
             targetDurationMs = targetDurationMs,
             minimumScore = 10
-        )?.youtubeVideoId ?: combined.firstOrNull()?.youtubeVideoId
+        )?.youtubeVideoId
     }
 
     private fun extractInnerTubeAudioStream(
@@ -2237,12 +2258,11 @@ object FullStreamEngine {
     }
 
     private fun normalizeComparableText(raw: String): String {
-        return raw
+        return foldText(raw
             .lowercase()
             .replace(Regex("""\((?:feat\.?|ft\.?|with)[^)]*\)"""), " ")
             .replace(Regex("""\[(?:feat\.?|ft\.?|with)[^\]]*]"""), " ")
-            .replace("&", " and ")
-            .replace(Regex("""[^a-z0-9\s]"""), " ")
+            .replace("&", " and "))
             .replace(Regex("""\s+"""), " ")
             .trim()
     }

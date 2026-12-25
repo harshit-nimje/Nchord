@@ -539,3 +539,11 @@ class ExampleUnitTest {
 
 
 
+
+class TextFoldTest {
+    @org.junit.Test
+    fun `fold keeps non latin titles and drops accents`() {
+        org.junit.Assert.assertEquals("beyonce", com.example.domain.foldText("Beyoncé").trim())
+        org.junit.Assert.assertEquals("तुम ही हो", com.example.domain.foldText("तुम ही हो!").trim())
+    }
+}

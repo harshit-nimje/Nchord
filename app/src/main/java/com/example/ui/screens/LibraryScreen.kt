@@ -1,11 +1,16 @@
 package com.example.ui.screens
 
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.togetherWith
+import androidx.compose.ui.composed
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -293,7 +298,9 @@ fun LibraryScreen(
         AnimatedContent(
             targetState = activeSegment,
             transitionSpec = {
-                fadeIn(tween(220)) togetherWith fadeOut(tween(160))
+                (fadeIn(tween(220)) + slideInHorizontally(tween(260)) {
+                    if (targetState > initialState) it / 6 else -it / 6
+                }) togetherWith fadeOut(tween(160))
             },
             label = "library_segment_fade",
             modifier = Modifier
@@ -386,19 +393,21 @@ fun LibraryScreen(
                             val isDownloaded = track.id in downloadedTrackIds || track.isDownloaded
                             val isUnplayable = (!track.isPlayable || track.id in unplayableTrackIds) &&
                                 !isDownloaded && segment != 4
-                            NothingTrackRow(
-                                track = track,
-                                isCurrentTrack = track.id == currentTrackId,
-                                isPlaying = isPlaying && track.id == currentTrackId,
-                                isSaved = track.id in savedIds,
-                                isDownloaded = isDownloaded,
-                                isUnplayable = isUnplayable,
-                                downloadProgress = downloadProgress[track.id],
-                                onPlayClick = { onPlayTrack(track, displayedList) },
-                                onToggleSave = { onToggleSave(track) },
-                                onSwipeAddToQueue = { onSwipeAddToQueue(track) },
-                                onLongClick = { onLongClickTrack(track) }
-                            )
+                            Box(Modifier.animateItem().riseIn()) {
+                                NothingTrackRow(
+                                    track = track,
+                                    isCurrentTrack = track.id == currentTrackId,
+                                    isPlaying = isPlaying && track.id == currentTrackId,
+                                    isSaved = track.id in savedIds,
+                                    isDownloaded = isDownloaded,
+                                    isUnplayable = isUnplayable,
+                                    downloadProgress = downloadProgress[track.id],
+                                    onPlayClick = { onPlayTrack(track, displayedList) },
+                                    onToggleSave = { onToggleSave(track) },
+                                    onSwipeAddToQueue = { onSwipeAddToQueue(track) },
+                                    onLongClick = { onLongClickTrack(track) }
+                                )
+                            }
                         }
                     }
                 }
@@ -461,6 +470,8 @@ private fun PlaylistsLibraryView(
             val isDownloads = key == "smart_downloads"
             Row(
                 modifier = Modifier
+                    .animateItem()
+                    .riseIn()
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(16.dp))
                     .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.04f))
@@ -582,6 +593,8 @@ private fun PlaylistsLibraryView(
                 val isPinned = pl.isPinned || pinKey in pinnedKeys
                 Row(
                     modifier = Modifier
+                        .animateItem()
+                        .riseIn()
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
                         .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.04f))
@@ -690,6 +703,8 @@ private fun PlaylistsLibraryView(
                 val isPinned = pinKey in pinnedKeys
                 Row(
                     modifier = Modifier
+                        .animateItem()
+                        .riseIn()
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
                         .background(
@@ -791,5 +806,19 @@ private fun LibraryActionPill(
                 color = MaterialTheme.colorScheme.onBackground
             )
         }
+    }
+}
+
+/** Fade and slide up, once per list item (not replayed when scrolled back). */
+private fun Modifier.riseIn(): Modifier = composed {
+    var shown by rememberSaveable { mutableStateOf(false) }
+    val progress = remember { Animatable(if (shown) 1f else 0f) }
+    LaunchedEffect(Unit) {
+        progress.animateTo(1f, tween(280))
+        shown = true
+    }
+    graphicsLayer {
+        alpha = progress.value
+        translationY = (1f - progress.value) * 24.dp.toPx()
     }
 }
