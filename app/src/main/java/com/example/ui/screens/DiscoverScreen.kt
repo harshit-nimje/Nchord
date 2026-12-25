@@ -370,7 +370,7 @@ fun DiscoverScreen(
                             Box(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
-                                    .clip(RoundedCornerShape(8.dp))
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(
                                         if (selected) {
                                             MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
@@ -385,7 +385,7 @@ fun DiscoverScreen(
                                         } else {
                                             MaterialTheme.colorScheme.onBackground.copy(alpha = 0.12f)
                                         },
-                                        shape = RoundedCornerShape(8.dp)
+                                        shape = RoundedCornerShape(12.dp)
                                     )
                                     .clickable { onSelectMood(channel) }
                                     .padding(horizontal = 12.dp, vertical = 6.dp)
@@ -442,8 +442,7 @@ fun DiscoverScreen(
         if (activeFilter == HomeFeedFilter.OFFLINE) {
             item(key = "offline_vault_header", contentType = "section_header") {
                 SectionShelfHeader(
-                    title = "Offline Vinyl Vault",
-                    tag = "${offlineTracks.size} IN-APP"
+                    title = "Offline Vinyl Vault"
                 )
             }
             if (offlineTracks.isEmpty()) {
@@ -605,8 +604,7 @@ fun DiscoverScreen(
         if (activeFilter == HomeFeedFilter.ALL && visibleMoodTracks.isNotEmpty()) {
             item(key = "needle_drops_header", contentType = "section_header") {
                 SectionShelfHeader(
-                    title = stringResource(R.string.section_featured),
-                    tag = uiState.activeMoodLabel.uppercase()
+                    title = stringResource(R.string.section_featured)
                 )
             }
             val tracksSubset = visibleMoodTracks.take(8)
@@ -692,7 +690,7 @@ private fun RecentCompactPlaylistTile(
         animationSpec = spring(stiffness = Spring.StiffnessMedium),
         label = "recent_tile_scale"
     )
-    val shape = RoundedCornerShape(8.dp)
+    val shape = RoundedCornerShape(12.dp)
 
     Row(
         modifier = modifier
@@ -809,6 +807,7 @@ private fun RecentCompactPlaylistTile(
  * Directly inspired by the reference screenshot: bold section heading, square sleeve on left with subtle
  * vinyl disc edge peek, release type + title + artist, `+` save button, `⋮` menu, and crisp white circular Play button.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PickedForYouVinylCard(
     track: TrackItem,
@@ -843,14 +842,14 @@ private fun PickedForYouVinylCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(148.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.95f))
                 .border(
                     width = 0.85.dp,
                     color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.11f),
-                    shape = RoundedCornerShape(14.dp)
+                    shape = RoundedCornerShape(12.dp)
                 )
-                .clickable(onClick = onOpenRelease)
+                .combinedClickable(onClick = onOpenRelease, onLongClick = onMoreOptions)
                 .testTag("home_picked_for_you_card"),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -943,20 +942,6 @@ private fun PickedForYouVinylCard(
                         )
                     }
 
-                    IconButton(
-                        onClick = onMoreOptions,
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .size(36.dp)
-                            .testTag("picked_card_more")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.MoreVert,
-                            contentDescription = stringResource(R.string.cd_track_options),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
@@ -1021,7 +1006,7 @@ private fun SquarePlaylistCarouselSection(
     onManagePlaylist: (SuggestedPlaylist) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        SectionShelfHeader(title = title, tag = tag)
+        SectionShelfHeader(title = title)
 
         LazyRow(
             contentPadding = PaddingValues(horizontal = 20.dp),
@@ -1044,32 +1029,25 @@ private fun SquarePlaylistCarouselSection(
 
 @Composable
 private fun SectionShelfHeader(
-    title: String,
-    tag: String
+    title: String
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.Bottom
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-            color = MaterialTheme.colorScheme.onBackground,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
+        Box(Modifier.size(6.dp).background(MaterialTheme.colorScheme.primary, CircleShape))
         Spacer(modifier = Modifier.width(8.dp))
         Text(
-            text = tag,
-            style = MaterialTheme.typography.labelSmall.copy(
+            text = title.uppercase(),
+            style = MaterialTheme.typography.titleSmall.copy(
                 fontFamily = MonoFontFamily,
-                letterSpacing = 1.sp
+                letterSpacing = 2.sp
             ),
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onBackground,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -1126,12 +1104,12 @@ private fun SquareVinylPlaylistTile(
         Box(
             modifier = Modifier
                 .size(154.dp)
-                .clip(RoundedCornerShape(8.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
                 .border(
                     width = 0.75.dp,
                     color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.12f),
-                    shape = RoundedCornerShape(8.dp)
+                    shape = RoundedCornerShape(12.dp)
                 )
         ) {
             if (playlist.artworkUrl.isNotBlank()) {

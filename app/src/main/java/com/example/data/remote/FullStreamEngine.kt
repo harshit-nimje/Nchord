@@ -1891,7 +1891,7 @@ object FullStreamEngine {
                         val score = when (qualityTier) {
                             AudioQualityTier.DATA_SAVER -> mp4Bonus - bitrate
                             AudioQualityTier.YTM_NORMAL -> mp4Bonus - abs(bitrate - 135_000)
-                            AudioQualityTier.STUDIO_320, AudioQualityTier.LOSSLESS_LDAC -> mp4Bonus + bitrate
+                            AudioQualityTier.STUDIO_320, AudioQualityTier.LOSSLESS_LDAC -> bitrate
                         }
                         if (score > chosenScore) {
                             chosenScore = score

@@ -143,6 +143,11 @@ class ParticleSystem(
     private var prevLowEnergy: Float = 0f
     private var prevMidHighEnergy: Float = 0f
     private var beatKick: Float = 0f
+    // Beat tracker driven by heard kicks, not a BPM guessed from the title.
+    private var beatPhase = 0f
+    private var beatPeriod = 0.6f
+    private var sinceKick = 10f
+    private var phaseError = 0f
     private var snareSnap: Float = 0f
     private var shockwaveRadius: Float = 0.14f
 
@@ -263,6 +268,12 @@ class ParticleSystem(
             internalClockSec += dt * speed
             effectiveSongSec = if (songPositionSeconds >= 0f) songPositionSeconds else internalClockSec
 
+            sinceKick += dt
+            beatPhase += dt * speed / beatPeriod * ((sb + b) * 1.5f).coerceIn(0f, 1f)
+            val nudge = phaseError * (dt * 2f).coerceAtMost(1f)
+            beatPhase += nudge
+            phaseError -= nudge
+
             // 1. Sub-bass & Kick drum transient onset detector -> launches expanding shockwave ring
             val lowPunch = sb * 0.62f + b * 0.38f
             val bassRise = (lowPunch - prevLowEnergy).coerceAtLeast(0f)
@@ -271,6 +282,11 @@ class ParticleSystem(
             val prevKick = beatKick
             beatKick = (beatKick * exp(-dt * 8.2f) + bassRise * 3.1f + (lowPunch - 0.42f).coerceAtLeast(0f) * dt * 5.2f)
                 .coerceIn(0f, 1f)
+            if (bassRise > 0.085f && sinceKick > 0.28f) {
+                if (sinceKick in 0.33f..1.0f) beatPeriod += (sinceKick - beatPeriod) * 0.2f
+                phaseError = floor(beatPhase + 0.5f) - beatPhase
+                sinceKick = 0f
+            }
             // Re-trigger expanding shockwave ring from vinyl edge when a sharp kick hits
             if (bassRise > 0.085f && prevKick < 0.58f) {
                 shockwaveRadius = 0.16f
@@ -302,12 +318,11 @@ class ParticleSystem(
 
         var maxResidual = abs(targetBlend - liveBlend) + abs(liveBlendVel) * 0.1f
 
-        // Tempo-locked beat & bar phases synchronized directly to the song's BPM & timeline!
-        val beatsElapsed = effectiveSongSec * (profile.bpm / 60f)
+        // Wave phases follow the tracked beat.
+        val beatsElapsed = beatPhase
         val beatFloor = floor(beatsElapsed)
-        val beatFrac = (beatsElapsed - beatFloor).coerceIn(0f, 1f)
         val barBeat = beatFloor.toInt() and 3
-        val tempoPulse = exp(-beatFrac * 5.2f) // Crisp rhythmic pulse on every quarter-note beat
+        val tempoPulse = exp(-sinceKick * 4f) // only real hits pulse
 
         // Beat-locked phase shifts (exactly 1 full wave cycle per 2 beats -> locked to song rhythm!)
         val radialWaveTravel = beatsElapsed * PI.toFloat()
@@ -320,7 +335,7 @@ class ParticleSystem(
         val overallAcousticPower = (
             sb * 0.30f + b * 0.24f + lm * 0.12f + m * 0.16f + um * 0.10f + t * 0.08f
             ).coerceIn(0f, 1f)
-        val rhythmicPulseBoost = (beatKick * 0.58f + snareSnap * 0.28f + tempoPulse * overallAcousticPower * 0.34f)
+        val rhythmicPulseBoost = (beatKick * 0.40f + snareSnap * 0.14f + tempoPulse * overallAcousticPower * 0.30f)
             .coerceIn(0f, 1f)
 
         // Mode-specific choreography weights so songs visually feel distinct from one another
