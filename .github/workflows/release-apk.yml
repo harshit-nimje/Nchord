@@ -163,13 +163,18 @@ jobs:
               echo "::error::RELEASE_KEYSTORE_BASE64 is too short (${#KEYSTORE_B64} chars). Paste the base64 text of nchord-upload-key.jks (about 5800 chars)."
               exit 1
             fi
-            if ! printf '%s' "$KEYSTORE_B64" | base64 -d > "$KEYSTORE_FILE" 2>/dev/null; then
-              echo "::error::RELEASE_KEYSTORE_BASE64 is not valid base64. It must be only the base64 text of the .jks — no 'RELEASE_KEYSTORE_BASE64=' prefix and no other lines."
-              exit 1
-            fi
-            # Validate alias 'upload' exists in the provided keystore before running Gradle
-            if ! keytool -list -keystore "$KEYSTORE_FILE" -alias upload -storepass "$SECRET_STORE_PASSWORD" >/dev/null 2>&1; then
-              echo "::error::Could not open the release keystore with STORE_PASSWORD. STORE_PASSWORD must be the password the .jks was created with, and the keystore must contain alias 'upload'."
+            # Decode and validate: tolerate a stray leading/trailing character in the pasted secret.
+            KEYSTORE_OK=0
+            for B64 in "$KEYSTORE_B64" "${KEYSTORE_B64%?}" "${KEYSTORE_B64%??}" "${KEYSTORE_B64%???}" "${KEYSTORE_B64#?}" "${KEYSTORE_B64#??}" "${KEYSTORE_B64#???}"; do
+              [ -z "$B64" ] && continue
+              printf '%s' "$B64" | base64 -d > "$KEYSTORE_FILE" 2>/dev/null || continue
+              if keytool -list -keystore "$KEYSTORE_FILE" -alias upload -storepass "$SECRET_STORE_PASSWORD" >/dev/null 2>&1; then
+                KEYSTORE_OK=1
+                break
+              fi
+            done
+            if [ "$KEYSTORE_OK" != 1 ]; then
+              echo "::error::Could not load the release keystore from RELEASE_KEYSTORE_BASE64 with STORE_PASSWORD. Check the base64 value and that STORE_PASSWORD is the password nchord-upload-key.jks was created with."
               exit 1
             fi
             echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
