@@ -56,6 +56,9 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # The legacy `tools` package is no longer served by Google; asking for it fails the job.
+          packages: platform-tools
 
       - name: Install Android SDK Platform 36 & Build-Tools
         run: |
