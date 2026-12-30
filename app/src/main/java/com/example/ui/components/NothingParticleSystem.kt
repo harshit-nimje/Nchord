@@ -1,466 +1,118 @@
 package com.example.ui.components
 
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
-import kotlin.math.PI
+import com.example.domain.BeatMap
 import kotlin.math.abs
-import kotlin.math.exp
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-/**
- * Deterministic per-song geometric & rhythmic wave signature so each track has its own
- * recognizable wave choreography, wavelength density, and tempo-locked pulse cadence.
- */
-data class SongGrooveProfile(
-    val signatureKey: String,
-    val bpm: Float,
-    val choreographyMode: Int, // 0 = Radial Shockwave, 1 = Twin-Driver Interference, 2 = Chladni Cymatics, 3 = Spiral Strobe
-    val ringFrequency: Float,
-    val lobeCount: Int,
-    val latticeFreqX: Float,
-    val latticeFreqY: Float,
-    val spiralTwist: Float
-) {
-    companion object {
-        private const val TWO_PI_F = (PI * 2.0).toFloat()
-
-        fun fromTrack(trackKey: String, titleHint: String = ""): SongGrooveProfile {
-            val cleanKey = trackKey.ifBlank { "default_nchord_groove" }
-            val seed = (cleanKey.hashCode() * 31) xor titleHint.hashCode()
-            val absSeed = abs(seed.toLong()).toInt()
-            val lower = titleHint.lowercase()
-
-            val bpm = when {
-                lower.contains("slow") || lower.contains("acoustic") || lower.contains("nocturn") ||
-                    lower.contains("lullaby") || lower.contains("ballad") -> 84f + (absSeed % 14)
-                lower.contains("club") || lower.contains("techno") || lower.contains("house") ||
-                    lower.contains("synth") || lower.contains("dance") || lower.contains("upbeat") -> 120f + (absSeed % 18)
-                else -> 92f + (absSeed % 40)
-            }
-
-            val mode = (absSeed shr 2) and 3
-            val ringFreq = 13.5f + ((absSeed shr 4) % 9) * 1.15f // 13.5 .. 22.7
-            val lobes = 2 + ((absSeed shr 7) % 4) // 2..5 harmonic lobes
-            val latX = 9.4f + ((absSeed shr 9) % 7) * 1.35f
-            val latY = 10.2f + ((absSeed shr 11) % 7) * 1.30f
-            val twist = (if ((absSeed and 1) == 0) 1f else -1f) * (6.8f + ((absSeed shr 13) % 6) * 1.25f)
-
-            return SongGrooveProfile(
-                signatureKey = "$cleanKey|$titleHint",
-                bpm = bpm,
-                choreographyMode = mode,
-                ringFrequency = ringFreq,
-                lobeCount = lobes,
-                latticeFreqX = latX,
-                latticeFreqY = latY,
-                spiralTwist = twist + TWO_PI_F * 0f
-            )
-        }
-    }
-}
+private const val RIPPLE_MS = 1_800L
 
 /**
- * Two layers that can't cancel each other:
- * - Ambient: a quiet, slowly shifting aura over the whole grid; loudness sets how strong it is.
- * - Beats: rings from behind the cover art, run through a damped 2D wave equation.
- * Each dot shows whichever layer is stronger there. Dots never move.
+ * A quiet dot ocean. Slow swells all the time; each real drum hit drops one ripple at the centre.
+ * Everything is a function of song position, so seek and pause need no special handling.
  */
-class ParticleSystem(val cols: Int = 19, val rows: Int = 33) {
-    val count: Int = cols * rows
-    val restNx = FloatArray(count)
-    val restNy = FloatArray(count)
-    val energy = FloatArray(count)
-    val grooveRelief = FloatArray(count) // signed water height, -1..1
-    val beatMix = FloatArray(count) // 0 = tone colour .. 1 = beat colour
-    internal val topEdgeFadeLut = FloatArray(count)
-
-    private val simW = (cols - 1) * 2 + 1
-    private val simH = (rows - 1) * 2 + 1
-    private var beat = FloatArray(simW * simH)
-    private var beatPrev = FloatArray(simW * simH)
-    private val damp = FloatArray(simW * simH)
-
-    private val cachedPx = FloatArray(count)
-    private val cachedPy = FloatArray(count)
-    private var lastUsableW = Float.NaN
-    private var lastUsableH = Float.NaN
-    private var cellAspect = 1.2f // cell height / width
-
-    var activeProfile: SongGrooveProfile = SongGrooveProfile.fromTrack("default_nchord_groove")
-        private set
-    var liveBlend: Float = 0f
-        private set
-    private var liveBlendVel = 0f
-    private var prevLow = 0f
-    private var sinceKick = 10f
-    private var lastBeatId = -1L
-    private var loudness = 0f
-    private var drift = 0f
-    private var accumulator = 0f
-
-    init {
-        for (r in 0 until rows) {
-            val ny = r.toFloat() / (rows - 1)
-            val fade = if (ny < 0.07f) (ny / 0.07f).coerceIn(0.32f, 1f) else 1f
-            for (c in 0 until cols) {
-                val i = r * cols + c
-                restNx[i] = c.toFloat() / (cols - 1)
-                restNy[i] = ny
-                topEdgeFadeLut[i] = fade
-            }
-        }
-        for (y in 0 until simH) for (x in 0 until simW) {
-            val edge = minOf(x, simW - 1 - x, y, simH - 1 - y)
-            // Sponge border: soaks up most of the reflection.
-            damp[y * simW + x] = if (edge < 3) 0.93f + edge * 0.018f else 0.987f
-        }
-    }
-
-    fun configureTrackSignature(trackKey: String, titleHint: String = "") {
-        val key = "${trackKey.ifBlank { "default_nchord_groove" }}|$titleHint"
-        if (key != activeProfile.signatureKey) activeProfile = SongGrooveProfile.fromTrack(trackKey, titleHint)
-    }
-
-    internal fun ensurePixelGrid(padX: Float, padY: Float, usableW: Float, usableH: Float) {
-        if (usableW == lastUsableW && usableH == lastUsableH) return
-        lastUsableW = usableW
-        lastUsableH = usableH
-        cellAspect = (usableH / (simH - 1)) / (usableW / (simW - 1))
-        for (i in 0 until count) {
-            cachedPx[i] = padX + restNx[i] * usableW
-            cachedPy[i] = padY + restNy[i] * usableH
-        }
-    }
-
-    internal fun pxAt(index: Int): Float = cachedPx[index]
-    internal fun pyAt(index: Int): Float = cachedPy[index]
-
-    /** Kick: a ring at the rim of the cover art, so it surfaces from behind it. */
-    private fun dropBeat(power: Float, centerNy: Float) {
-        val cx = (simW - 1) * 0.5f
-        val cy = (simH - 1) * centerNy
-        val radius = (simW - 1) * 0.38f
-        for (y in 0 until simH) {
-            val dy = (y - cy) * cellAspect
-            for (x in 0 until simW) {
-                val dx = x - cx
-                val off = sqrt(dx * dx + dy * dy) - radius
-                if (abs(off) < 3f) {
-                    val bump = power * exp(-off * off / 2.5f)
-                    val i = y * simW + x
-                    beat[i] += bump
-                    beatPrev[i] += bump // zero start velocity
-                }
-            }
-        }
-    }
-
-    private fun propagate(cur: FloatArray, prev: FloatArray, extraDamp: Float) {
-        // Writes the next state into prev; caller swaps.
-        for (y in 0 until simH) {
-            val row = y * simW
-            for (x in 0 until simW) {
-                val i = row + x
-                val u = cur[i]
-                val left = if (x > 0) cur[i - 1] else u
-                val right = if (x < simW - 1) cur[i + 1] else u
-                val up = if (y > 0) cur[i - simW] else u
-                val down = if (y < simH - 1) cur[i + simW] else u
-                val next = u + (u - prev[i]) * damp[i] * extraDamp + 0.2f * (left + right + up + down - 4f * u)
-                prev[i] = next * 0.998f * extraDamp
-            }
-        }
-    }
-
-    /** Soft interference of three slow swells, 0..1. The song picks their shape. */
-    private fun ambientAt(nx: Float, ny: Float): Float {
-        val seed = (activeProfile.signatureKey.hashCode() and 255) / 40f
-        val a = sin(nx * 5.1f + ny * 2.3f + drift * 0.9f + seed)
-        val b = sin(ny * 7.4f - nx * 1.7f - drift * 0.6f + seed * 2f)
-        val c = sin((nx + ny) * 3.2f + drift * 0.37f + sin(drift * 0.21f) * 2f)
-        return (a + b + c + 3f) / 6f
-    }
-
-    fun step(
-        rawDtSeconds: Float,
-        isPlaying: Boolean,
-        bass: Float,
-        mid: Float,
-        treble: Float,
-        activeNyCutoff: Float = 1f,
-        subBass: Float = bass,
-        lowMid: Float = (bass + mid) * 0.5f,
-        upperMid: Float = (mid + treble) * 0.5f,
-        songPositionSeconds: Float = -1f,
-        playbackSpeed: Float = 1f,
-        centerNy: Float = 0.43f,
-        beatId: Long = -1L,
-        beatStrength: Float = 0f
-    ): Boolean {
-        val dt = rawDtSeconds.coerceIn(0.001f, 0.050f)
-        val speed = playbackSpeed.coerceIn(0.5f, 2.0f)
-
-        if (isPlaying) {
-            val bands = floatArrayOf(subBass, bass, lowMid, mid, upperMid, treble)
-            var peak = 0f
-            var sum = 0f
-            for (band in bands) {
-                val v = band.coerceIn(0f, 1f)
-                sum += v
-                if (v > peak) peak = v
-            }
-            val targetLoud = ((peak * 0.6f + sum / 6f * 0.6f - 0.08f) * 1.15f).coerceIn(0f, 1f)
-            loudness += (targetLoud - loudness) * (dt * 3f)
-            drift += dt * speed * (0.6f + loudness)
-
-            sinceKick += dt
-            val low = subBass * 0.6f + bass * 0.4f
-            val rise = low - prevLow
-            prevLow += (low - prevLow) * (dt * 14f).coerceAtMost(1f)
-            if (beatId >= 0L) {
-                // Live audio: the detector on the FFT thread decides.
-                if (lastBeatId >= 0L && beatId != lastBeatId) dropBeat(0.7f + beatStrength, centerNy)
-                lastBeatId = beatId
-            } else if (rise > 0.07f && sinceKick > 0.24f) {
-                sinceKick = 0f
-                dropBeat((0.8f + rise * 2.5f).coerceAtMost(1.7f), centerNy)
-            }
-        } else {
-            loudness = 0f
-            prevLow = 0f
-            lastBeatId = -1L
-        }
-
-        accumulator = (accumulator + dt * speed).coerceAtMost(6f / 120f)
-        val extraDamp = if (isPlaying) 1f else 0.985f
-        while (accumulator >= 1f / 120f) {
-            accumulator -= 1f / 120f
-            propagate(beat, beatPrev, extraDamp)
-            beat = beatPrev.also { beatPrev = beat }
-        }
-
-        val targetBlend = if (isPlaying) 1f else 0f
-        liveBlendVel += ((targetBlend - liveBlend) * 36f - 11.5f * liveBlendVel) * dt
-        liveBlend = (liveBlend + liveBlendVel * dt).coerceIn(0f, 1f)
-
-        var residual = 0f
-        for (i in 0 until count) {
-            if (restNy[i] > activeNyCutoff) {
-                energy[i] = 0f
-                grooveRelief[i] = 0f
-                beatMix[i] = 0f
-                continue
-            }
-            val s = (i / cols) * 2 * simW + (i % cols) * 2
-            val wave = beat[s] * 2.4f
-            val hit = abs(wave).coerceAtMost(1f)
-            // Capped well below a beat so rings always read on top.
-            val aura = if (isPlaying) {
-                val n = ambientAt(restNx[i], restNy[i])
-                0.03f + n * n * (0.10f + loudness * 0.22f)
-            } else {
-                0f
-            }
-            grooveRelief[i] = if (hit > aura) wave.coerceIn(-1f, 1f) else aura
-            energy[i] = maxOf(hit, aura)
-            beatMix[i] = hit / (hit + aura + 0.0001f)
-            if (hit > residual) residual = hit
-        }
-
-        if (!isPlaying && residual < 0.012f) {
-            beat.fill(0f); beatPrev.fill(0f)
-            energy.fill(0f); grooveRelief.fill(0f); beatMix.fill(0f)
-            liveBlend = 0f
-            liveBlendVel = 0f
-            return false
-        }
-        return true
-    }
-
-    fun maxAbsDisplacement(): Float = 0f
-    fun maxEnergy(): Float = energy.maxOrNull() ?: 0f
-    fun reliefSpan(): Float =
-        ((grooveRelief.maxOrNull() ?: 0f) - (grooveRelief.minOrNull() ?: 0f)).coerceAtLeast(0f)
-
-    companion object {
-        /** Cheap approximation of `x.pow(1.06f)` on `[0, 1]`. */
-        internal fun fastCrestPower(x: Float): Float {
-            val c = x.coerceIn(0f, 1f)
-            return c * (0.94f + 0.06f * c)
-        }
-    }
-}
-
-private class CutoffRatioHolder(var activeNyCutoff: Float = 1f, var centerNy: Float = 0.43f)
-
 @Composable
 fun NothingParticleMatrixBackdrop(
     isPlaying: Boolean,
     visible: Boolean,
-    spectrum: List<Float>,
-    sixBandSpectrum: List<Float> = emptyList(),
-    trackSignatureKey: String = "",
-    trackTitleHint: String = "",
+    beatMap: BeatMap?,
+    positionMs: Long,
     playbackSpeed: Float = 1f,
-    beatId: Long = -1L,
-    beatStrength: Float = 0f,
     accentColor: Color,
-    secondaryColor: Color = accentColor,
     artCenterYPx: Float = Float.NaN,
     staticCutoffYPx: Float = Float.MAX_VALUE,
     onFrameRendered: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    val particleSystem = remember { ParticleSystem(cols = 19, rows = 33) }
-    val cutoffHolder = remember { CutoffRatioHolder() }
-
-    LaunchedEffect(trackSignatureKey, trackTitleHint) {
-        particleSystem.configureTrackSignature(trackSignatureKey, trackTitleHint)
-    }
-
-    val lowPowerMode = LocalLowPowerAnimationMode.current
-    val currentLowPower by rememberUpdatedState(lowPowerMode)
-    val currentPlaying by rememberUpdatedState(isPlaying)
-    val currentSpectrum by rememberUpdatedState(spectrum)
-    val currentSixBands by rememberUpdatedState(sixBandSpectrum)
-    val currentSpeed by rememberUpdatedState(playbackSpeed)
-    val currentBeatId by rememberUpdatedState(beatId)
-    val currentBeatStrength by rememberUpdatedState(beatStrength)
-    val currentOnFrameRendered by rememberUpdatedState(onFrameRendered)
-
-    val stageAlpha by animateFloatAsState(
-        targetValue = if (visible) 1f else 0f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow
-        ),
-        label = "particle_stage_alpha"
-    )
-
-    var frameTick by remember { mutableIntStateOf(0) }
+    val alpha by animateFloatAsState(if (visible) 1f else 0f, label = "ocean")
+    var songMs by remember { mutableLongStateOf(positionMs) }
+    val position by rememberUpdatedState(positionMs)
+    val speed by rememberUpdatedState(playbackSpeed)
+    val onFrame by rememberUpdatedState(onFrameRendered)
 
     LaunchedEffect(isPlaying, visible) {
-        if (!visible && !isPlaying && particleSystem.liveBlend <= 0.005f) return@LaunchedEffect
-        var lastFrameNanos = 0L
-        var keepStepping = true
-        while (keepStepping) {
-            withFrameNanos { nowNanos ->
-                if (lastFrameNanos != 0L && currentLowPower && (nowNanos - lastFrameNanos) in 0L until 32_000_000L) {
-                    return@withFrameNanos
+        songMs = position
+        if (!isPlaying || !visible) return@LaunchedEffect
+        var anchorPosition = position
+        var anchorFrame = -1L
+        var frames = 0
+        while (true) {
+            withFrameMillis { now ->
+                // The engine reports position ~20x a second; interpolate between reports.
+                if (anchorFrame < 0L || position != anchorPosition) {
+                    anchorPosition = position
+                    anchorFrame = now
                 }
-                val dtSec = if (lastFrameNanos == 0L) {
-                    1f / 60f
-                } else {
-                    ((nowNanos - lastFrameNanos) / 1_000_000_000f).coerceIn(0.001f, 0.050f)
-                }
-                lastFrameNanos = nowNanos
-
-                val six = currentSixBands
-                val spec = currentSpectrum
-                val subBass: Float
-                val bass: Float
-                val lowMid: Float
-                val mid: Float
-                val upperMid: Float
-                val treble: Float
-                if (six.size >= 6) {
-                    subBass = six[0]
-                    bass = six[1]
-                    lowMid = six[2]
-                    mid = six[3]
-                    upperMid = six[4]
-                    treble = six[5]
-                } else {
-                    subBass = if (spec.size >= 2) spec[0] * 0.65f + spec[1] * 0.35f else 0.22f
-                    bass = if (spec.size >= 4) spec[2] * 0.55f + spec[3] * 0.45f else 0.22f
-                    lowMid = if (spec.size >= 6) (spec[4] + spec[5]) * 0.5f else 0.20f
-                    mid = if (spec.size >= 8) (spec[6] + spec[7]) * 0.5f else 0.20f
-                    upperMid = if (spec.size >= 10) (spec[8] + spec[9]) * 0.5f else 0.18f
-                    treble = if (spec.size >= 12) (spec[10] + spec[11]) * 0.5f else 0.16f
-                }
-
-                val playingNow = currentPlaying && visible
-                val activeMotion = particleSystem.step(
-                    rawDtSeconds = dtSec,
-                    isPlaying = playingNow,
-                    bass = bass,
-                    mid = mid,
-                    treble = treble,
-                    activeNyCutoff = cutoffHolder.activeNyCutoff,
-                    subBass = subBass,
-                    lowMid = lowMid,
-                    upperMid = upperMid,
-                    playbackSpeed = currentSpeed,
-                    centerNy = cutoffHolder.centerNy,
-                    beatId = currentBeatId,
-                    beatStrength = currentBeatStrength
-                )
-                frameTick++
-                // Refresh 46dp frosted button refraction on alternating frames while keeping Canvas at native 144Hz
-                if ((frameTick and 1) == 0 || !playingNow) {
-                    currentOnFrameRendered?.invoke()
-                }
-                keepStepping = playingNow || activeMotion
+                songMs = anchorPosition + ((now - anchorFrame).coerceAtMost(250L) * speed).toLong()
+                if (++frames % 3 == 0) onFrame?.invoke()
             }
         }
     }
 
-    if (stageAlpha <= 0.005f) return
-
-    val idleDotColor = Color(0xFF8C9099)
+    if (alpha <= 0.005f) return
 
     Canvas(modifier = modifier.fillMaxSize()) {
-        if (frameTick < 0) return@Canvas
-        val padX = 20f * density
-        val padY = 24f * density
-        val usableW = (size.width - padX * 2f).coerceAtLeast(1f)
-        val usableH = (size.height - padY * 2f).coerceAtLeast(1f)
-        particleSystem.ensurePixelGrid(padX, padY, usableW, usableH)
-
-        val cutoffY = if (staticCutoffYPx < Float.MAX_VALUE * 0.5f) staticCutoffYPx else size.height * 0.68f
-        cutoffHolder.activeNyCutoff = (((cutoffY - padY) / usableH) + (1f / particleSystem.rows)).coerceIn(0f, 1.05f)
-        if (!artCenterYPx.isNaN()) {
-            cutoffHolder.centerNy = ((artCenterYPx - padY) / usableH).coerceIn(0.2f, 0.7f)
+        val now = songMs
+        val gap = 22f * density
+        val band = 26f * density
+        val centreX = size.width / 2f
+        val centreY = if (artCenterYPx.isNaN()) size.height * 0.4f else artCenterYPx
+        val cutoff = if (staticCutoffYPx < Float.MAX_VALUE / 2f) staticCutoffYPx else size.height * 0.68f
+        val first = beatMap?.firstBeatFrom(now - RIPPLE_MS) ?: 0
+        val end = beatMap?.firstBeatFrom(now + 1) ?: 0
+        val t = now / 1000f
+        // The swell grows and settles with the music itself (~250 ms average).
+        var loud = 0f
+        for (k in 0 until 6) {
+            val l = beatMap?.levelsAt((now - k * 50L).coerceAtLeast(0L)) ?: continue
+            loud += (l[0] + l[1] + l[2]) / 18f
         }
 
-        val baseRadius = 1.25f * density
-        val feather = 1f / (22f * density)
-        val blend = particleSystem.liveBlend
-        val rest = idleDotColor.copy(alpha = 0.165f * stageAlpha)
-
-        for (i in 0 until particleSystem.count) {
-            val center = Offset(particleSystem.pxAt(i), particleSystem.pyAt(i))
-            val zone = ((cutoffY - center.y) * feather).coerceIn(0f, 1f) * blend
-            if (zone <= 0.002f) {
-                drawCircle(color = rest, radius = baseRadius, center = center)
-                continue
+        var y = gap / 2f
+        while (y < size.height) {
+            val fade = ((cutoff - y) / (60f * density)).coerceIn(0f, 1f)
+            var x = gap / 2f
+            while (x < size.width) {
+                val swell = (sin(x / (70f * density) + t * 0.9f) +
+                    sin(y / (95f * density) - t * 0.6f + x / (210f * density)) + 2f) / 4f
+                var ripple = 0f
+                if (beatMap != null && fade > 0f) {
+                    val dx = x - centreX
+                    val dy = y - centreY
+                    val distance = sqrt(dx * dx + dy * dy)
+                    for (i in first until end) {
+                        val age = (now - beatMap.beatMs[i]) / 1000f
+                        val off = abs(distance - age * 300f * density)
+                        if (off < band) {
+                            val life = 1f - age * 1000f / RIPPLE_MS
+                            ripple += beatMap.strength[i] * life * life * (1f - off / band)
+                        }
+                    }
+                    ripple = ripple.coerceAtMost(1f)
+                }
+                drawCircle(
+                    color = accentColor,
+                    radius = (1.1f + swell * (0.3f + loud * 0.7f) * fade + ripple * 1.2f * fade) * density,
+                    center = Offset(x, y),
+                    alpha = alpha * (0.07f + swell * (0.04f + loud * 0.1f) * fade + ripple * 0.28f * fade)
+                )
+                x += gap
             }
-            val e = ParticleSystem.fastCrestPower(particleSystem.energy[i])
-            val relief = particleSystem.grooveRelief[i]
-            // Crests swell and glow; troughs shrink and dim.
-            val radius = baseRadius + zone * density *
-                if (relief >= 0f) e * 4.6f else e * 1.4f + relief * 0.8f
-            val tint = lerp(accentColor, secondaryColor, particleSystem.beatMix[i])
-            val color = lerp(idleDotColor, tint, (zone * (0.25f + e * 2f)).coerceIn(0f, 1f))
-            val glow = if (relief >= 0f) e * 0.85f else e * 0.35f
-            val alpha = ((0.165f + zone * glow) * particleSystem.topEdgeFadeLut[i] * stageAlpha).coerceIn(0f, 0.97f)
-            drawCircle(color = color.copy(alpha = alpha), radius = radius.coerceAtLeast(0.5f * density), center = center)
+            y += gap
         }
     }
 }

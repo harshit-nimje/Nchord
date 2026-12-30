@@ -69,6 +69,7 @@ data class StreamQualityTelemetry(
 )
 
 @Immutable
+@com.squareup.moshi.JsonClass(generateAdapter = true)
 data class TrackItem(
     val id: String,
     val title: String,
@@ -90,6 +91,7 @@ data class TrackItem(
 )
 
 @Immutable
+@com.squareup.moshi.JsonClass(generateAdapter = true)
 data class SuggestedPlaylist(
     val id: String,
     val title: String,
@@ -341,5 +343,6 @@ data class GlyphSettings(
     val displayRefreshPolicy: DisplayRefreshPolicy = DisplayRefreshPolicy.AUTO,
     val playerTheme: PlayerThemeMode = PlayerThemeMode.AURA_GLOW,
     val karaokeSingEnabled: Boolean = false,
-    val endlessFlowEnabled: Boolean = false
+    val endlessFlowEnabled: Boolean = false,
+    val favoriteArtists: List<String> = emptyList()
 )

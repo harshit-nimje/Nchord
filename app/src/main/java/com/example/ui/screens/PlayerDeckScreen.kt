@@ -1485,17 +1485,12 @@ private fun LivePlayerBackdropStage(
         modifier = Modifier.fillMaxSize()
     )
     NothingParticleMatrixBackdrop(
-        isPlaying = activeAudio.isPlaying && !activeAudio.isBuffering && glyphReactive,
-        visible = isArtworkFocused,
-        spectrum = if (glyphReactive) activeAudio.glyphSpectrum else emptyList(),
-        sixBandSpectrum = if (glyphReactive) activeAudio.sixBandSpectrum else emptyList(),
-        trackSignatureKey = trackId,
-        trackTitleHint = trackTitleHint,
+        isPlaying = activeAudio.isPlaying && !activeAudio.isBuffering,
+        visible = isArtworkFocused && glyphReactive,
+        beatMap = activeAudio.beatMap,
+        positionMs = activeAudio.currentPositionMs,
         playbackSpeed = activeAudio.playbackSpeed,
-        beatId = if (activeAudio.isRealtimeFftActive) activeAudio.beatId else -1L,
-        beatStrength = activeAudio.beatStrength,
         accentColor = accentColor,
-        secondaryColor = secondaryColor,
         artCenterYPx = artCenterYPx,
         staticCutoffYPx = staticCutoffYPx,
         onFrameRendered = onFrameRendered,

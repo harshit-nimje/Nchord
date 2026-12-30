@@ -34,6 +34,8 @@ import com.example.domain.InsightsUiSlice
 import com.example.domain.buildHomeTiles
 import com.example.domain.buildInsightsSnapshot
 import kotlinx.coroutines.Dispatchers
+import com.example.data.local.HomeSnapshot
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -56,6 +58,9 @@ class NothingChordViewModel(
     private val repository: NothingMusicRepository,
     private val audioEngine: NothingAudioEngine
 ) : ViewModel() {
+
+    private val homeCache: com.example.data.local.HomeCache? =
+        runCatching { com.example.data.local.HomeCache(appContext.applicationContext) }.getOrNull()
 
     private val _uiState = MutableStateFlow(NothingUiState())
     val uiState: StateFlow<NothingUiState> = _uiState.asStateFlow()
@@ -422,9 +427,10 @@ class NothingChordViewModel(
         }
     }
 
-    fun completeOnboarding() {
+    fun completeOnboarding(favoriteArtists: List<String> = emptyList()) {
         triggerConfirmHaptic()
         viewModelScope.launch {
+            repository.setFavoriteArtists(favoriteArtists)
             repository.completeOnboarding()
             loadInitialDiscoverFeeds()
         }
@@ -501,7 +507,25 @@ class NothingChordViewModel(
     fun loadInitialDiscoverFeeds() {
         val currentMood = DEFAULT_MOOD_CHANNELS.firstOrNull { it.id == _uiState.value.selectedMoodId }
             ?: DEFAULT_MOOD_CHANNELS.first()
-        fetchDiscoverForChannel(currentMood, isInitialLoad = true)
+        viewModelScope.launch {
+            val cached = if (currentMood.id == "foryou") {
+                withContext(Dispatchers.IO) { homeCache?.read() }
+            } else null
+            if (cached != null && _uiState.value.moodTracks.isEmpty()) {
+                _uiState.update {
+                    it.copy(
+                        suggestedPlaylists = cached.mixes,
+                        featuredTracks = cached.featured,
+                        moodTracks = cached.mood,
+                        isDiscoverLoading = false
+                    )
+                }
+            }
+            // A recent snapshot is good enough; pull-to-refresh or a mood tap still reloads.
+            if (cached == null || System.currentTimeMillis() - cached.savedAt > HOME_CACHE_TTL_MS) {
+                fetchDiscoverForChannel(currentMood, isInitialLoad = true)
+            }
+        }
     }
 
     fun selectMoodChannel(channel: MoodChannel) {
@@ -537,39 +561,16 @@ class NothingChordViewModel(
         moodFetchJob = viewModelScope.launch {
             val baseSeeds = computePersonalizedArtistSeeds(
                 channelId = channel.id,
-                fallbackSeeds = channel.artistSeeds
+                fallbackSeeds = if (channel.id == "foryou") {
+                    repository.glyphSettingsFlow.first().favoriteArtists + channel.artistSeeds
+                } else channel.artistSeeds
             )
             val orderedArtistSeeds = if (shuffleOrder) baseSeeds.shuffled() else baseSeeds
             val orderedReleaseSeeds = if (shuffleOrder) channel.releaseSeeds.shuffled() else channel.releaseSeeds
 
-            val spotifyCrateSeeds = listOf(
-                "Melancholy Night Mix::Frank Ocean|Joji|Cigarettes After Sex|Radiohead" to "SPOTIFY MIX",
-                "Good Mood Vinyl::Daft Punk|Kaytranada|Parcels|Jungle" to "SPOTIFY MIX",
-                "Downtown Sweater Weather::The Neighbourhood|Arctic Monkeys|Tame Impala|Beach House" to "SPOTIFY MIX",
-                "Late Night Analog::The Weeknd|Kavinsky|SZA|Fred again.." to "SPOTIFY MIX"
-            )
-            val ytmSessionSeeds = listOf(
-                "Ultra Slowed & Reverb Radio::Travis Scott|The Weeknd|Don Toliver|Metro Boomin" to "YTM RADIO",
-                "Tokyo Vinyl Listening Bar::Nujabes|Khruangbin|Ryuichi Sakamoto|Tom Misch" to "YTM SESSION",
-                "Boiler Room Crate::Fred again..|Bicep|Disclosure|Four Tet" to "YTM LIVE",
-                "Warm Tape Study::J Dilla|Men I Trust|Mac DeMarco|Clairo" to "YTM MIX"
-            )
-            val vinylPressingSeeds = orderedReleaseSeeds.map { rel ->
-                "$rel::$rel" to "LP PRESSING"
-            }
-
             coroutineScope {
                 val playlistsDeferred = async {
                     repository.fetchHomeSuggestedPlaylists(channel.playlistSeeds)
-                }
-                val spCratesDeferred = async {
-                    repository.fetchHomeSuggestedPlaylists(spotifyCrateSeeds)
-                }
-                val ytmSessionsDeferred = async {
-                    repository.fetchHomeSuggestedPlaylists(ytmSessionSeeds)
-                }
-                val vinylDeferred = async {
-                    repository.fetchHomeSuggestedPlaylists(vinylPressingSeeds)
                 }
                 val moodBucketsDeferred = orderedArtistSeeds.map { artistQuery ->
                     async {
@@ -582,10 +583,6 @@ class NothingChordViewModel(
                     }
                 }
 
-                val playlists = playlistsDeferred.await()
-                val spCratesRaw = spCratesDeferred.await()
-                val ytmSessionsRaw = ytmSessionsDeferred.await()
-                val vinylRaw = vinylDeferred.await()
                 val moodBuckets = moodBucketsDeferred.map { it.await() }
                 val releaseBuckets = releaseBucketsDeferred.map { it.await() }
 
@@ -619,6 +616,15 @@ class NothingChordViewModel(
                     ).take(12)
                 }
 
+                _uiState.update {
+                    it.copy(
+                        featuredTracks = featured.ifEmpty { moodList.take(8) },
+                        moodTracks = moodList.ifEmpty { it.moodTracks },
+                        isDiscoverLoading = false
+                    )
+                }
+
+                val playlists = playlistsDeferred.await()
                 val paletteAccents = listOf(0xFF1ED760, 0xFFD71921, 0xFFA855F7, 0xFF38BDF8, 0xFFF59E0B)
                 val nchordMixes = playlists.mapIndexed { idx, pl ->
                     pl.copy(
@@ -626,37 +632,12 @@ class NothingChordViewModel(
                         accentHex = paletteAccents[(idx + 1) % paletteAccents.size]
                     )
                 }
-                val ytmSessions = ytmSessionsRaw.mapIndexed { idx, pl ->
-                    pl.copy(
-                        badge = "YTM",
-                        isYoutubePlaylist = true,
-                        accentHex = paletteAccents[(idx + 2) % paletteAccents.size]
-                    )
-                }
-                val vinylPressings = vinylRaw.mapIndexed { idx, pl ->
-                    pl.copy(
-                        badge = "VINYL LP",
-                        accentHex = paletteAccents[(idx + 3) % paletteAccents.size]
-                    )
-                }
-
                 _uiState.update { state ->
-                    val mergedSpotifyCrates = mergeSpotifyIntoCarousel(
-                        state.spotifyPlaylists,
-                        spCratesRaw.mapIndexed { idx, pl ->
-                            pl.copy(
-                                badge = "SPOTIFY",
-                                accentHex = paletteAccents[idx % paletteAccents.size]
-                            )
-                        }
-                    )
                     state.copy(
                         suggestedPlaylists = nchordMixes.ifEmpty { state.suggestedPlaylists },
-                        spotifyCratePlaylists = mergedSpotifyCrates.ifEmpty { state.spotifyCratePlaylists },
-                        ytmSessionPlaylists = ytmSessions.ifEmpty { state.ytmSessionPlaylists },
-                        vinylPressingPlaylists = vinylPressings.ifEmpty { state.vinylPressingPlaylists },
+                        spotifyCratePlaylists = mergeSpotifyIntoCarousel(state.spotifyPlaylists, emptyList()),
                         featuredTracks = featured.ifEmpty { moodList.take(8) },
-                        moodTracks = moodList,
+                        moodTracks = moodList.ifEmpty { state.moodTracks },
                         isDiscoverLoading = false,
                         isMoodRefreshing = false,
                         discoverError = if (featured.isEmpty() && moodList.isEmpty()) {
@@ -665,6 +646,14 @@ class NothingChordViewModel(
                     )
                 }
                 schedulePlayabilityProbe(moodList.take(10))
+                if (channel.id == "foryou" && moodList.isNotEmpty()) {
+                    val state = _uiState.value
+                    withContext(Dispatchers.IO) {
+                        homeCache?.write(
+                            HomeSnapshot(System.currentTimeMillis(), state.suggestedPlaylists, state.featuredTracks, moodList)
+                        )
+                    }
+                }
             }
         }
     }
@@ -2474,15 +2463,6 @@ class NothingChordViewModel(
         }
     }
 
-    fun onVisualizerPermissionResult(granted: Boolean) {
-        triggerHaptic()
-        if (granted) {
-            audioEngine.refreshVisualizerAttachment()
-            emitFeedback("Live 6-band hardware FFT enabled")
-        } else {
-            emitFeedback("Using tempo-seeded groove fallback")
-        }
-    }
 
     fun triggerHaptic() {
         audioEngine.triggerDetentHaptic(glyphSettings.value.tactileHaptics)
@@ -2498,6 +2478,7 @@ class NothingChordViewModel(
     }
 
     companion object {
+        private const val HOME_CACHE_TTL_MS = 6 * 60 * 60 * 1000L
         fun provideFactory(context: Context): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")

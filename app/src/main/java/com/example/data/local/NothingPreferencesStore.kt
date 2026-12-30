@@ -19,6 +19,7 @@ private val Context.nothingDataStore by preferencesDataStore(name = "nothing_cho
 class NothingPreferencesStore(private val context: Context) {
 
     private object Keys {
+        val FAVORITE_ARTISTS = stringPreferencesKey("favorite_artists")
         val ONBOARDING_COMPLETED = booleanPreferencesKey("onboarding_completed")
         val YTM_ENGINE_ENABLED = booleanPreferencesKey("ytm_engine_enabled")
         val CUSTOM_PIPED_INSTANCE = stringPreferencesKey("custom_piped_instance")
@@ -77,6 +78,7 @@ class NothingPreferencesStore(private val context: Context) {
     val glyphSettingsFlow: Flow<GlyphSettings> = context.nothingDataStore.data.map { prefs ->
         GlyphSettings(
             onboardingCompleted = prefs[Keys.ONBOARDING_COMPLETED] ?: false,
+            favoriteArtists = prefs[Keys.FAVORITE_ARTISTS].orEmpty().split("\n").filter { it.isNotBlank() },
             ytmEngineEnabled = prefs[Keys.YTM_ENGINE_ENABLED] ?: true,
             customPipedInstance = prefs[Keys.CUSTOM_PIPED_INSTANCE] ?: "https://pipedapi.kavin.rocks",
             userSpotifyClientId = prefs[Keys.USER_SPOTIFY_CLIENT_ID] ?: "",
@@ -120,6 +122,10 @@ class NothingPreferencesStore(private val context: Context) {
 
     val spotifyAccessTokenFlow: Flow<String?> = context.nothingDataStore.data.map { prefs ->
         prefs[Keys.SPOTIFY_ACCESS_TOKEN]
+    }
+
+    suspend fun setFavoriteArtists(artists: List<String>) {
+        context.nothingDataStore.edit { it[Keys.FAVORITE_ARTISTS] = artists.joinToString("\n") }
     }
 
     suspend fun setOnboardingCompleted(completed: Boolean) {

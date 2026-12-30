@@ -182,21 +182,6 @@ class MainActivity : ComponentActivity() {
                 )
             }
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                val notificationPermLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-                    contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission(),
-                    onResult = {}
-                )
-                LaunchedEffect(Unit) {
-                    val granted = androidx.core.content.ContextCompat.checkSelfPermission(
-                        this@MainActivity,
-                        android.Manifest.permission.POST_NOTIFICATIONS
-                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                    if (!granted) {
-                        notificationPermLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
-                    }
-                }
-            }
 
             LaunchedEffect(glyphSettings.oledDarkMode) {
                 if (glyphSettings.oledDarkMode) {

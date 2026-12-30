@@ -55,8 +55,6 @@ private val IDLE_SIX_BANDS = List(6) { 0.08f }
 
 @Immutable
 data class AudioEngineState(
-    val beatId: Long = 0L,
-    val beatStrength: Float = 0f,
     val currentTrack: TrackItem? = null,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
@@ -67,7 +65,7 @@ data class AudioEngineState(
     val streamTelemetry: StreamQualityTelemetry = StreamQualityTelemetry(),
     val glyphSpectrum: List<Float> = IDLE_SPECTRUM,
     val sixBandSpectrum: List<Float> = IDLE_SIX_BANDS,
-    val isRealtimeFftActive: Boolean = false,
+    val beatMap: com.example.domain.BeatMap? = null,
     val errorMessage: String? = null
 )
 
@@ -77,7 +75,7 @@ class NothingAudioEngine(private val context: Context) {
     private val cleanupScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val artworkCache = LruCache<String, Bitmap>(16)
     private val localStreamProxy = LocalAudioStreamProxy(NetworkModule.okHttpClient)
-    private val audioVisualizer = NothingAudioVisualizer(context)
+    private var analyzer: TrackAnalyzer? = null
     private val audioManager: AudioManager? =
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
@@ -346,7 +344,6 @@ class NothingAudioEngine(private val context: Context) {
             ),
             glyphSpectrum = IDLE_SPECTRUM,
             sixBandSpectrum = IDLE_SIX_BANDS,
-            isRealtimeFftActive = false,
             errorMessage = null
         )
     }
@@ -401,7 +398,6 @@ class NothingAudioEngine(private val context: Context) {
             streamTelemetry = telemetry,
             glyphSpectrum = IDLE_SPECTRUM,
             sixBandSpectrum = IDLE_SIX_BANDS,
-            isRealtimeFftActive = false,
             errorMessage = null
         )
 
@@ -448,6 +444,8 @@ class NothingAudioEngine(private val context: Context) {
                         return@setOnPreparedListener
                     }
                     isPrepared = true
+                    (analyzer ?: TrackAnalyzer(context.applicationContext, engineScope).also { analyzer = it })
+                        .start(track.id, resolvedUrl, resolved.requestHeaders)
                     prepareWatchdogJob?.cancel()
                     val actualDur = player.duration.toLong().takeIf { it > 0L } ?: resolved.durationMs
                     applyPlaybackSpeedInternal(player, desiredSpeed)
@@ -463,7 +461,6 @@ class NothingAudioEngine(private val context: Context) {
                         player.start()
                         registerBecomingNoisyReceiver()
                         val sessionId = runCatching { player.audioSessionId }.getOrDefault(0)
-                        audioVisualizer.attachOrUpdate(sessionId, playing = true)
                         _state.value = _state.value.copy(
                             currentTrack = activeTrack,
                             isPlaying = true,
@@ -519,13 +516,11 @@ class NothingAudioEngine(private val context: Context) {
                         return@setOnCompletionListener
                     }
                     unregisterBecomingNoisyReceiver()
-                    audioVisualizer.pauseCapture()
                     _state.value = _state.value.copy(
                         isPlaying = false,
                         currentPositionMs = _state.value.durationMs,
                         glyphSpectrum = IDLE_SPECTRUM,
-                        sixBandSpectrum = IDLE_SIX_BANDS,
-                        isRealtimeFftActive = false
+                        sixBandSpectrum = IDLE_SIX_BANDS
                     )
                     progressJob?.cancel()
                     dropLocks()
@@ -736,7 +731,6 @@ class NothingAudioEngine(private val context: Context) {
             resumeOnFocusGain = false
         }
         unregisterBecomingNoisyReceiver()
-        audioVisualizer.pauseCapture()
         if (abandonFocus) {
             abandonAudioFocusInternal()
         }
@@ -751,8 +745,7 @@ class NothingAudioEngine(private val context: Context) {
                 isPlaying = false,
                 currentPositionMs = pos,
                 glyphSpectrum = IDLE_SPECTRUM,
-                sixBandSpectrum = IDLE_SIX_BANDS,
-                isRealtimeFftActive = false
+                sixBandSpectrum = IDLE_SIX_BANDS
             )
             syncSystemMediaSession(
                 track = _state.value.currentTrack,
@@ -779,7 +772,6 @@ class NothingAudioEngine(private val context: Context) {
             applyPlaybackSpeedInternal(mp, desiredSpeed)
             registerBecomingNoisyReceiver()
             val sessionId = runCatching { mp.audioSessionId }.getOrDefault(_state.value.audioSessionId)
-            audioVisualizer.attachOrUpdate(sessionId, playing = true)
             val pos = runCatching { mp.currentPosition.toLong() }.getOrDefault(_state.value.currentPositionMs)
             _state.value = _state.value.copy(
                 isPlaying = true,
@@ -853,14 +845,6 @@ class NothingAudioEngine(private val context: Context) {
         }
     }
 
-    fun refreshVisualizerAttachment() {
-        val mp = mediaPlayer ?: return
-        if (_state.value.isPlaying) {
-            val sessionId = runCatching { mp.audioSessionId }.getOrDefault(_state.value.audioSessionId)
-            audioVisualizer.attachOrUpdate(sessionId, playing = true)
-        }
-    }
-
     fun seekTo(positionMs: Long) {
         val dur = _state.value.durationMs.coerceAtLeast(1L)
         val target = positionMs.coerceIn(0L, dur)
@@ -901,7 +885,7 @@ class NothingAudioEngine(private val context: Context) {
                         (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && it.type == AudioDeviceInfo.TYPE_USB_HEADSET) ||
                             it.type == AudioDeviceInfo.TYPE_USB_DEVICE
                     }?.productName?.toString()?.takeIf { it.isNotBlank() }
-                    if (bitPerfectUsb) "${usbName ?: "USB DAC"} • Bit-Perfect" else (usbName ?: "USB Audio")
+                    usbName ?: "USB Audio"
                 }
                 outputs.any {
                     it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
@@ -919,105 +903,6 @@ class NothingAudioEngine(private val context: Context) {
                 else -> "Stereo Speaker"
             }
         }.getOrDefault("System Stereo")
-    }
-
-    /**
-     * Synthesizes a high-contrast, song-tempo-locked 12-band musical spectrum when hardware
-     * Visualizer PCM tap is unavailable. Uses deterministic track BPM + arrangement phrasing +
-     * sharp exponential kick/snare/hat envelopes so inter-beat valleys drop cleanly to ~0.07f
-     * while beat hits punch up to ~0.97f in lockstep with the song timeline.
-     */
-    private fun computeOrganicMusicalSpectrum(
-        posMs: Long,
-        trackSeed: Int,
-        titleHint: String = "",
-        durationMs: Long = 210_000L
-    ): List<Float> {
-        val lower = titleHint.lowercase()
-        val baseBpm = when {
-            lower.contains("slow") || lower.contains("acoustic") || lower.contains("nocturn") ||
-                lower.contains("lullaby") || lower.contains("ballad") -> 84f + (abs(trackSeed) % 14)
-            lower.contains("club") || lower.contains("techno") || lower.contains("house") ||
-                lower.contains("synth") || lower.contains("dance") || lower.contains("upbeat") -> 120f + (abs(trackSeed) % 18)
-            else -> 92f + (abs(trackSeed) % 40) // 92..131 BPM seeded deterministically per track
-        }
-        val beatPeriodSec = 60f / baseBpm
-        val timeSec = posMs / 1000f
-        val beatPos = timeSec / beatPeriodSec
-        val beatIndex = kotlin.math.floor(beatPos).toInt()
-        val beatFrac = (beatPos - kotlin.math.floor(beatPos)).coerceIn(0f, 1f)
-        val barBeat = beatIndex and 3
-        val barNumber = (beatIndex shr 2)
-
-        // Syncopated 8th/16th ghost kick (gives hip-hop / electronic / indie groove depending on trackSeed)
-        val grooveStyle = abs(trackSeed shr 3) and 3
-        val subBeatPos = beatPos * 2f
-        val eighthFrac = (subBeatPos - kotlin.math.floor(subBeatPos)).coerceIn(0f, 1f)
-        val syncopatedGhost = when (grooveStyle) {
-            1 -> if (barBeat == 1 && beatFrac >= 0.5f) exp(-eighthFrac * 7.2f) * 0.78f else 0f
-            2 -> if (barBeat == 2 && beatFrac >= 0.5f) exp(-eighthFrac * 6.8f) * 0.82f else 0f
-            3 -> if (beatFrac >= 0.75f && barBeat == 3) exp(-((beatFrac - 0.75f) * 4f) * 8f) * 0.74f else 0f
-            else -> 0f
-        }
-
-        // Sharp kick transient: punches hard on downbeats, decays fast so dots breathe between hits
-        val kickAccent = when (barBeat) {
-            0 -> 1.00f
-            2 -> if (grooveStyle == 1) 0.65f else 0.92f
-            else -> if (grooveStyle == 0) 0.80f else 0.30f
-        }
-        val kickEnvelope = maxOf(exp(-beatFrac * 8.4f) * kickAccent, syncopatedGhost).coerceIn(0f, 1f)
-
-        // Crisp snare / clap transient on backbeats 1 & 3
-        val snareAccent = if (barBeat == 1 || barBeat == 3) 0.96f else 0.14f
-        val snareEnvelope = (exp(-beatFrac * 10.5f) * snareAccent).coerceIn(0f, 1f)
-
-        // 16th-note hi-hat / ride groove pulse
-        val sixteenthPos = beatPos * 4f
-        val sixteenthIdx = kotlin.math.floor(sixteenthPos).toInt() and 3
-        val sixteenthFrac = (sixteenthPos - kotlin.math.floor(sixteenthPos)).coerceIn(0f, 1f)
-        val hatAccent = when (sixteenthIdx) {
-            2 -> 0.88f
-            0 -> 0.54f
-            else -> 0.34f
-        }
-        val hatEnvelope = (exp(-sixteenthFrac * 9.2f) * hatAccent).coerceIn(0f, 1f)
-
-        // Song arrangement contour (intro -> verse -> chorus lift -> bridge breath -> outro)
-        val songRatio = if (durationMs > 15_000L) (posMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0.35f
-        val sectionEnergy = when {
-            songRatio < 0.07f -> 0.52f + (songRatio / 0.07f) * 0.38f
-            songRatio in 0.56f..0.68f -> 0.62f + 0.18f * sin((songRatio - 0.56f) * 26f)
-            songRatio > 0.93f -> (1f - (songRatio - 0.93f) * 8f).coerceIn(0.35f, 1f)
-            (barNumber and 7) in 4..7 -> 1.00f
-            else -> 0.80f
-        }
-
-        return List(12) { band ->
-            val normBand = band / 11f
-            val subWeight = (1f - normBand * 2.15f).coerceIn(0f, 1f)
-            val midWeight = (1f - abs(normBand - 0.46f) * 2.35f).coerceIn(0f, 1f)
-            val highWeight = ((normBand - 0.44f) * 1.78f).coerceIn(0f, 1f)
-
-            val bassGroove = 0.08f + kickEnvelope * 0.90f +
-                0.14f * (0.5f + 0.5f * sin(beatPos * 3.14159f + band * 0.4f))
-            val vocalChordSwell = 0.09f +
-                snareEnvelope * 0.58f +
-                0.32f * (0.5f + 0.5f * sin(beatPos * 1.5708f + band * 0.75f + (trackSeed and 7))).pow(2)
-            val highShimmer = 0.06f +
-                hatEnvelope * 0.62f +
-                snareEnvelope * 0.34f
-
-            val rawTarget = (
-                (subWeight * bassGroove + midWeight * vocalChordSwell + highWeight * highShimmer) * sectionEnergy
-                ).coerceIn(0.06f, 0.98f)
-
-            val prev = smoothedBands[band]
-            val coeff = if (rawTarget > prev) 0.74f else 0.30f
-            val next = prev + (rawTarget - prev) * coeff
-            smoothedBands[band] = next
-            next.coerceIn(0.06f, 0.98f)
-        }
     }
 
     private fun startProgressTelemetry() {
@@ -1044,37 +929,10 @@ class NothingAudioEngine(private val context: Context) {
                         .getOrDefault(_state.value.durationMs)
                         .takeIf { it > 0L } ?: _state.value.durationMs
 
-                    val liveFft = audioVisualizer.readLiveSpectraIfActive()
-                    val sixBands: List<Float>
-                    val twelveBars: List<Float>
-                    val realtimeActive: Boolean
-                    if (liveFft != null) {
-                        sixBands = liveFft.first
-                        twelveBars = liveFft.second
-                        realtimeActive = true
-                    } else {
-                        val activeTrack = _state.value.currentTrack
-                        val trackSeed = if (activeTrack != null) {
-                            (activeTrack.id.hashCode() * 31) xor activeTrack.title.hashCode()
-                        } else {
-                            17
-                        }
-                        twelveBars = computeOrganicMusicalSpectrum(
-                            posMs = pos,
-                            trackSeed = trackSeed,
-                            titleHint = "${activeTrack?.title.orEmpty()} ${activeTrack?.album.orEmpty()}",
-                            durationMs = dur
-                        )
-                        sixBands = listOf(
-                            (twelveBars[0] * 0.65f + twelveBars[1] * 0.35f), // Sub-bass
-                            (twelveBars[2] * 0.55f + twelveBars[3] * 0.45f), // Bass
-                            (twelveBars[4] * 0.55f + twelveBars[5] * 0.45f), // Low mids
-                            (twelveBars[6] * 0.55f + twelveBars[7] * 0.45f), // Midrange
-                            (twelveBars[8] * 0.55f + twelveBars[9] * 0.45f), // Upper mids
-                            (twelveBars[10] * 0.45f + twelveBars[11] * 0.55f) // Treble
-                        )
-                        realtimeActive = false
-                    }
+                    val map = analyzer?.current
+                    val levels = map?.levelsAt(pos)
+                    val sixBands = if (levels == null) IDLE_SIX_BANDS else List(6) { levels[it / 2] }
+                    val twelveBars = if (levels == null) IDLE_SPECTRUM else List(12) { levels[it / 4] }
 
                     if (!isDucked) {
                         val fade = fadeMs
@@ -1086,15 +944,12 @@ class NothingAudioEngine(private val context: Context) {
                         runCatching { mp.setVolume(gain, gain) }
                     }
 
-                    val beat = audioVisualizer.latestBeat()
                     _state.value = _state.value.copy(
-                        beatId = beat.first,
-                        beatStrength = beat.second,
                         currentPositionMs = pos,
                         durationMs = dur,
                         glyphSpectrum = twelveBars,
                         sixBandSpectrum = sixBands,
-                        isRealtimeFftActive = realtimeActive
+                        beatMap = map
                     )
 
                     sessionSyncCounter++
@@ -1158,7 +1013,7 @@ class NothingAudioEngine(private val context: Context) {
         prepareWatchdogJob?.cancel()
         progressJob?.cancel()
         unregisterBecomingNoisyReceiver()
-        audioVisualizer.detachSession()
+        analyzer?.stop()
         val old = mediaPlayer
         mediaPlayer = null
         if (old != null) {
@@ -1179,7 +1034,7 @@ class NothingAudioEngine(private val context: Context) {
         progressJob?.cancel()
         unregisterBecomingNoisyReceiver()
         abandonAudioFocusInternal()
-        audioVisualizer.release()
+        analyzer?.stop()
         localStreamProxy.close()
         val old = mediaPlayer
         mediaPlayer = null

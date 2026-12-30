@@ -1573,6 +1573,7 @@ class NothingMusicRepository(
         }
     }
 
+    suspend fun setFavoriteArtists(artists: List<String>) = prefsStore.setFavoriteArtists(artists)
     suspend fun completeOnboarding() = prefsStore.setOnboardingCompleted(true)
     suspend fun reopenOnboarding() = prefsStore.setOnboardingCompleted(false)
     suspend fun setYtmEngineEnabled(enabled: Boolean) = prefsStore.setYtmEngineEnabled(enabled)

@@ -220,15 +220,10 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
     if (!glyphSettings.onboardingCompleted) {
         NothingOnboardingScreen(
             settings = glyphSettings,
-            onToggleYtm = { viewModel.setYtmEngineEnabled(it) },
-            onSaveClientId = { viewModel.updateUserSpotifyClientId(it) },
-            onConnectSpotifyNow = { clientId ->
-                viewModel.launchSpotifyOAuth(clientId, safeLaunchExternalUri)
-            },
-            onOpenSpotifyDashboard = {
-                safeLaunchExternalUri("https://developer.spotify.com/dashboard".toUri())
-            },
-            onFinishOnboarding = { viewModel.completeOnboarding() }
+            onWifiQuality = { viewModel.setAudioQualityTier(it) },
+            onMobileQuality = { viewModel.setMobileAudioQualityTier(it) },
+            onTheme = { viewModel.setOledDarkMode(it) },
+            onFinishOnboarding = { viewModel.completeOnboarding(it) }
         )
         return
     }
@@ -716,7 +711,6 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
                             },
                             onRemoteAction = { viewModel.triggerSpotifyRemoteAction(it) },
                             onSelectAudioQuality = { viewModel.setAudioQualityTier(it) },
-                            onToggleBitPerfectUsb = { viewModel.setBitPerfectUsbDac(it) },
                             onOpenSystemEqualizer = openSystemEqualizer,
                             onImportPlaylistUrl = { viewModel.importPlaylistFromUrl(it) },
                             onToggleYtmEngine = { viewModel.setYtmEngineEnabled(it) },
@@ -730,8 +724,6 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
                             onToggleKaraokeSing = { viewModel.setKaraokeSingEnabled(it) },
                             onToggleEndlessFlow = { viewModel.setEndlessFlowEnabled(it) },
                             onChangeAutomixCrossfade = { viewModel.setAutomixCrossfadeDuration(it) },
-                            isRealtimeFftActive = bannerAudioState.isRealtimeFftActive,
-                            onVisualizerPermissionResult = { viewModel.onVisualizerPermissionResult(it) },
                             onToggleHaptics = { viewModel.setTactileHaptics(it) },
                             onReopenOnboarding = { viewModel.reopenOnboardingGuide() },
                             onBack = { viewModel.setAccountPageOpen(false) },
@@ -741,25 +733,6 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
                         )
                     }
                 }
-            }
-        }
-
-        // The dot waves need the live FFT, which Android gates behind RECORD_AUDIO. Ask once.
-        val permissionContext = androidx.compose.ui.platform.LocalContext.current
-        var askedForFft by androidx.compose.runtime.saveable.rememberSaveable {
-            androidx.compose.runtime.mutableStateOf(false)
-        }
-        val fftPermission = androidx.activity.compose.rememberLauncherForActivityResult(
-            androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
-        ) { viewModel.onVisualizerPermissionResult(it) }
-        androidx.compose.runtime.LaunchedEffect(uiState.isFullPlayerOpen) {
-            if (uiState.isFullPlayerOpen && glyphSettings.glyphReactiveLeds && !askedForFft &&
-                androidx.core.content.ContextCompat.checkSelfPermission(
-                    permissionContext, android.Manifest.permission.RECORD_AUDIO
-                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
-            ) {
-                askedForFft = true
-                fftPermission.launch(android.Manifest.permission.RECORD_AUDIO)
             }
         }
 

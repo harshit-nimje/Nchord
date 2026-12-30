@@ -111,7 +111,6 @@ fun SourcesAndGlyphScreen(
     onOpenArtist: (String) -> Unit,
     onRemoteAction: (String) -> Unit,
     onSelectAudioQuality: (AudioQualityTier) -> Unit,
-    onToggleBitPerfectUsb: (Boolean) -> Unit,
     onOpenSystemEqualizer: () -> Unit,
     onImportPlaylistUrl: (String) -> Unit,
     onToggleYtmEngine: (Boolean) -> Unit,
@@ -125,8 +124,6 @@ fun SourcesAndGlyphScreen(
     onToggleKaraokeSing: (Boolean) -> Unit = {},
     onToggleEndlessFlow: (Boolean) -> Unit = {},
     onChangeAutomixCrossfade: (Int) -> Unit = {},
-    isRealtimeFftActive: Boolean = false,
-    onVisualizerPermissionResult: (Boolean) -> Unit = {},
     onToggleHaptics: (Boolean) -> Unit,
     onReopenOnboarding: () -> Unit,
     onBack: (() -> Unit)? = null,
@@ -137,21 +134,6 @@ fun SourcesAndGlyphScreen(
     }
 
     val context = LocalContext.current
-    var hasAudioVisualizerPerm by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.RECORD_AUDIO
-            ) == PackageManager.PERMISSION_GRANTED
-        )
-    }
-    val visualizerPermLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        hasAudioVisualizerPerm = granted
-        onVisualizerPermissionResult(granted)
-    }
-
     var clientIdInput by remember(settings.userSpotifyClientId) {
         mutableStateOf(settings.userSpotifyClientId)
     }
@@ -317,7 +299,7 @@ fun SourcesAndGlyphScreen(
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 StudioSectionTitle(
                     title = "Audio Quality Engine",
-                    subtitle = "BitChord full-length stream resolution up to 24-bit/96kHz FLAC"
+                    subtitle = "Full-length stream quality. FLAC is used only when a source has it"
                 )
 
                 Column(
@@ -395,14 +377,6 @@ fun SourcesAndGlyphScreen(
                         }
                     }
                 }
-
-                CleanPreferenceRow(
-                    title = "Bit-Perfect USB DAC Direct",
-                    subtitle = "Float PCM hardware output when external USB-C DAC is attached",
-                    checked = settings.bitPerfectUsbDac,
-                    onCheckedChange = onToggleBitPerfectUsb,
-                    tag = "switch_bit_perfect_usb"
-                )
 
                 Row(
                     modifier = Modifier
@@ -921,75 +895,13 @@ fun SourcesAndGlyphScreen(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
 
                 CleanPreferenceRow(
-                    title = "Ambient Dot-Matrix Wave",
-                    subtitle = "Artwork-tinted reactive wave while playing, calm gray grid when paused",
+                    title = "Beat ripples",
+                    subtitle = "A ripple on each drum hit. Streams are read twice, using extra data",
                     checked = settings.glyphReactiveLeds,
                     onCheckedChange = onToggleGlyphReactive,
                     tag = "switch_glyph_reactive"
                 )
 
-                if (settings.glyphReactiveLeds) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .minimumInteractiveComponentSize()
-                            .clip(RoundedCornerShape(16.dp))
-                            .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.05f))
-                            .clickable(enabled = !hasAudioVisualizerPerm) {
-                                visualizerPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                            }
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
-                            .testTag("visualizer_fft_mode_row"),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                            Text(
-                                text = when {
-                                    isRealtimeFftActive -> "6-Band Hardware FFT • Live"
-                                    hasAudioVisualizerPerm -> "6-Band Hardware FFT • Armed"
-                                    else -> "Procedural Groove Fallback"
-                                },
-                                style = MaterialTheme.typography.titleSmall,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            Text(
-                                text = when {
-                                    isRealtimeFftActive ->
-                                        "Capturing live Sub-bass, Bass, Low-mid, Mid, Upper-mid & Treble output"
-                                    hasAudioVisualizerPerm ->
-                                        "Live session FFT attaches automatically during active audio playback"
-                                    else ->
-                                        "Tap to allow audio-session capture for real 6-band FFT waves (optional)"
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(CircleShape)
-                                .background(
-                                    if (hasAudioVisualizerPerm) {
-                                        MaterialTheme.colorScheme.onBackground.copy(alpha = 0.12f)
-                                    } else {
-                                        MaterialTheme.colorScheme.primary
-                                    }
-                                )
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = if (hasAudioVisualizerPerm) "READY" else "ENABLE FFT",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (hasAudioVisualizerPerm) {
-                                    MaterialTheme.colorScheme.onBackground
-                                } else {
-                                    MaterialTheme.colorScheme.onPrimary
-                                }
-                            )
-                        }
-                    }
-                }
 
                 CleanPreferenceRow(
                     title = "Automix Queue",
@@ -1088,8 +1000,8 @@ fun SourcesAndGlyphScreen(
                 }
 
                 CleanPreferenceRow(
-                    title = "Karaoke Sing Mode",
-                    subtitle = "Attenuate lead vocals and enlarge synchronized lyrics",
+                    title = "Sing-along lyrics",
+                    subtitle = "Shows the sing-along badge on lyrics. Vocals are not removed",
                     checked = settings.karaokeSingEnabled,
                     onCheckedChange = onToggleKaraokeSing,
                     tag = "switch_karaoke_sing"
