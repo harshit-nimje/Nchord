@@ -38,6 +38,8 @@ fun NothingHomeHero(
     isPlaying: Boolean,
     canShuffle: Boolean,
     onShuffle: () -> Unit,
+    onFlow: () -> Unit,
+    onLiked: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val greeting = remember {
@@ -66,19 +68,11 @@ fun NothingHomeHero(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(greeting, style = MaterialTheme.typography.headlineSmall, color = ink)
-            if (canShuffle) {
-                Text(
-                    text = "SHUFFLE",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontFamily = MonoFontFamily,
-                    color = MaterialTheme.colorScheme.background,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(ink)
-                        .clickable(onClick = onShuffle)
-                        .padding(horizontal = 16.dp, vertical = 10.dp)
-                )
-            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (canShuffle) HeroChip("SHUFFLE", filled = true, onShuffle)
+            HeroChip("FLOW", filled = false, onFlow)
+            HeroChip("LIKED", filled = false, onLiked)
         }
         Canvas(modifier = Modifier.fillMaxWidth().height(40.dp)) {
             val p = phase.value
@@ -101,4 +95,20 @@ fun NothingHomeHero(
             }
         }
     }
+}
+
+@Composable
+private fun HeroChip(label: String, filled: Boolean, onClick: () -> Unit) {
+    val ink = MaterialTheme.colorScheme.onBackground
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelMedium,
+        fontFamily = MonoFontFamily,
+        color = if (filled) MaterialTheme.colorScheme.background else ink,
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(if (filled) ink else ink.copy(alpha = 0.08f))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 12.dp)
+    )
 }

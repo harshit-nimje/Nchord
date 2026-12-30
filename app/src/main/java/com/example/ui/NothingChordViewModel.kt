@@ -284,6 +284,7 @@ class NothingChordViewModel(
     private var searchDebounceJob: Job? = null
     private var playTrackJob: Job? = null
     private var retryJob: Job? = null
+    private var extendJob: Job? = null
     private val shufflePlayed = ArrayDeque<String>()
     private var moodFetchJob: Job? = null
     private var feedbackJob: Job? = null
@@ -1916,19 +1917,25 @@ class NothingChordViewModel(
     fun playTrackFromContext(
         track: TrackItem,
         contextQueue: List<TrackItem> = listOf(track),
-        silentFeedback: Boolean = false
+        silentFeedback: Boolean = false,
+        startIndex: Int? = null
     ) {
         triggerConfirmHaptic()
         playTrackJob?.cancel()
         retryJob?.cancel()
-        if (contextQueue.map { it.id } != _uiState.value.queue.map { it.id }) shufflePlayed.clear()
+        val newIds = contextQueue.map { it.id }
+        val oldIds = _uiState.value.queue.map { it.id }
+        // Appending to the queue keeps shuffle history; a different queue resets it.
+        if (newIds.take(oldIds.size) != oldIds) shufflePlayed.clear()
         lyricsResyncJob?.cancel()
         streamRetryAttempt = 0
         lastLyricsTrackId = track.id
         lastLyricsDurationMs = track.durationMs
 
         val effectiveQueue = if (contextQueue.isEmpty()) listOf(track) else contextQueue
-        val idx = effectiveQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+        // Explicit index keeps duplicate queue entries from jumping back to the first copy.
+        val idx = startIndex?.takeIf { effectiveQueue.getOrNull(it)?.id == track.id }
+            ?: effectiveQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
         val currentSettings = glyphSettings.value
 
         audioEngine.prepareImmediateFeedback(track, currentSettings.audioQualityTier)
@@ -1980,11 +1987,12 @@ class NothingChordViewModel(
                 repository.markTrackUnplayable(track.id)
                 emitFeedback("Unavailable • ${track.title}")
                 lyricsJob.cancel()
-                val nextPlayable = effectiveQueue.drop(idx + 1).firstOrNull { candidate ->
-                    candidate.id !in unplayableTrackIds.value || candidate.id in downloadedTrackIds.value
+                val nextPlayable = (idx + 1 until effectiveQueue.size).firstOrNull { i ->
+                    val id = effectiveQueue[i].id
+                    id !in unplayableTrackIds.value || id in downloadedTrackIds.value
                 }
                 if (nextPlayable != null) {
-                    playTrackFromContext(nextPlayable, effectiveQueue, silentFeedback = true)
+                    playTrackFromContext(effectiveQueue[nextPlayable], effectiveQueue, true, nextPlayable)
                 }
                 return@launch
             }
@@ -2072,6 +2080,14 @@ class NothingChordViewModel(
                         }
                     }
                 }
+            }
+
+            // On the last track, extend the queue now so there is no gap at the end.
+            val settings = glyphSettings.value
+            if (idx == effectiveQueue.lastIndex && _uiState.value.repeatMode == RepeatModeState.OFF &&
+                (settings.automixEnabled || settings.endlessFlowEnabled)
+            ) {
+                triggerAutomixExtension(track, playWhenFound = false)
             }
 
             effectiveQueue.getOrNull(idx + 1)?.let { nextTrack ->
@@ -2189,13 +2205,13 @@ class NothingChordViewModel(
                 val wrapped = q.indices.firstOrNull { isPlayableCandidate(it) } ?: return
                 wrapped
             } else {
-                if (glyphSettings.value.automixEnabled) {
+                if (glyphSettings.value.automixEnabled || glyphSettings.value.endlessFlowEnabled) {
                     triggerAutomixExtension(q.last())
                 }
                 return
             }
         }
-        playTrackFromContext(q[nextIdx], q, silentFeedback = true)
+        playTrackFromContext(q[nextIdx], q, true, nextIdx)
     }
 
     fun skipPrevious() {
@@ -2211,7 +2227,7 @@ class NothingChordViewModel(
             shufflePlayed.removeLastOrNull()?.let { id -> q.indexOfFirst { it.id == id } }?.takeIf { it >= 0 }
         } else null
         val prevIdx = fromHistory ?: (state.currentQueueIndex - 1).coerceAtLeast(0)
-        playTrackFromContext(q[prevIdx], q, silentFeedback = true)
+        playTrackFromContext(q[prevIdx], q, true, prevIdx)
     }
 
     private fun handleTrackCompleted() {
@@ -2230,8 +2246,17 @@ class NothingChordViewModel(
         skipNext()
     }
 
-    private fun triggerAutomixExtension(seedTrack: TrackItem) {
-        viewModelScope.launch {
+    fun shuffleLikedSongs() {
+        val queue = savedTracks.value.shuffled()
+        if (queue.isEmpty()) emitFeedback("No liked songs yet")
+        else playTrackFromContext(queue.first(), queue)
+    }
+
+    private fun triggerAutomixExtension(seedTrack: TrackItem, playWhenFound: Boolean = true) {
+        // Skip pressed while a prefetch is running: replace it with one that plays.
+        if (extendJob?.isActive == true && !playWhenFound) return
+        extendJob?.cancel()
+        extendJob = viewModelScope.launch {
             val tasteLead = userTasteProfile.value.topAffinityArtists
                 .firstOrNull { !it.equals(seedTrack.artist.substringBefore(",").trim(), ignoreCase = true) }
             val seedRes = repository.searchStreamingCatalog(seedTrack.artist, limit = 10).getOrDefault(emptyList())
@@ -2247,7 +2272,11 @@ class NothingChordViewModel(
                 profile = userTasteProfile.value,
                 unplayableIds = unplayableTrackIds.value
             )
-            if (freshTracks.isNotEmpty()) {
+            // Queue changed meanwhile: drop the result.
+            if (_uiState.value.queue.none { it.id == seedTrack.id }) return@launch
+            if (freshTracks.isNotEmpty() && !playWhenFound) {
+                _uiState.update { it.copy(queue = it.queue + freshTracks) }
+            } else if (freshTracks.isNotEmpty()) {
                 val expandedQueue = _uiState.value.queue + freshTracks
                 playTrackFromContext(freshTracks.first(), expandedQueue, silentFeedback = true)
             }

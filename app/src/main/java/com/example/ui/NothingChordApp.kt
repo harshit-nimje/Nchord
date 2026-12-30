@@ -744,6 +744,25 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
             }
         }
 
+        // The dot waves need the live FFT, which Android gates behind RECORD_AUDIO. Ask once.
+        val permissionContext = androidx.compose.ui.platform.LocalContext.current
+        var askedForFft by androidx.compose.runtime.saveable.rememberSaveable {
+            androidx.compose.runtime.mutableStateOf(false)
+        }
+        val fftPermission = androidx.activity.compose.rememberLauncherForActivityResult(
+            androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+        ) { viewModel.onVisualizerPermissionResult(it) }
+        androidx.compose.runtime.LaunchedEffect(uiState.isFullPlayerOpen) {
+            if (uiState.isFullPlayerOpen && glyphSettings.glyphReactiveLeds && !askedForFft &&
+                androidx.core.content.ContextCompat.checkSelfPermission(
+                    permissionContext, android.Manifest.permission.RECORD_AUDIO
+                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                askedForFft = true
+                fftPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+            }
+        }
+
         // Full-Screen Immersive Nchord Deck (collects 12Hz audioState strictly inside this scope!)
         AnimatedVisibility(
             visible = uiState.isFullPlayerOpen && hasActiveTrack,
@@ -779,8 +798,6 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
                 playerThemeMode = glyphSettings.playerTheme,
                 karaokeSingEnabled = glyphSettings.karaokeSingEnabled,
                 endlessFlowEnabled = glyphSettings.endlessFlowEnabled,
-                onToggleKaraokeSing = { viewModel.setKaraokeSingEnabled(!glyphSettings.karaokeSingEnabled) },
-                onSelectPlayerTheme = { viewModel.setPlayerTheme(it) },
                 onStartEndlessFlow = { viewModel.startEndlessFlowStation() },
                 onCollapse = {
                     playerDismissedBySwipe = false
@@ -1179,6 +1196,8 @@ private fun AnimatedTabContent(
                 onSwipeAddToQueue = { viewModel.addTrackToQueueEnd(it) },
                 onLongClickTrack = { viewModel.openTrackOptions(it) },
                 onRetryLoad = { viewModel.loadInitialDiscoverFeeds() },
+                onStartFlow = { viewModel.startEndlessFlowStation() },
+                onShuffleLiked = { viewModel.shuffleLikedSongs() },
                 modifier = Modifier.fillMaxSize()
             )
 

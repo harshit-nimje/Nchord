@@ -939,7 +939,7 @@ object FullStreamEngine {
 
             val primary = when {
                 qualityTier == AudioQualityTier.LOSSLESS_LDAC && effectiveAttempt == 0 -> {
-                    withTimeoutOrNull(2_400L) { dabStudioJob.await() } ?: saavnJob.await() ?: innerTubeJob.await()
+                    withTimeoutOrNull(1_500L) { dabStudioJob.await() } ?: saavnJob.await() ?: innerTubeJob.await()
                 }
                 preferYtmFirst -> {
                     innerTubeJob.await() ?: saavnJob.await() ?: withTimeoutOrNull(2_400L) { dabStudioJob.await() }

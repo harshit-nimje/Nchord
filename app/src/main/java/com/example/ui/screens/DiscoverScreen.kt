@@ -133,6 +133,8 @@ fun DiscoverScreen(
     onPlayTrack: (TrackItem, List<TrackItem>) -> Unit,
     onToggleSave: (TrackItem) -> Unit,
     onSwipeAddToQueue: (TrackItem) -> Unit,
+    onStartFlow: () -> Unit = {},
+    onShuffleLiked: () -> Unit = {},
     onLongClickTrack: (TrackItem) -> Unit,
     onRetryLoad: () -> Unit,
     modifier: Modifier = Modifier
@@ -311,6 +313,8 @@ fun DiscoverScreen(
                     val queue = pool.shuffled()
                     queue.firstOrNull()?.let { onPlayTrack(it, queue) }
                 },
+                onFlow = onStartFlow,
+                onLiked = onShuffleLiked,
                 modifier = Modifier.padding(horizontal = 20.dp)
             )
         }

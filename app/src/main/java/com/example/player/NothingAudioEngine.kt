@@ -82,6 +82,9 @@ class NothingAudioEngine(private val context: Context) {
     private var mediaPlayer: MediaPlayer? = null
     /** start()/seekTo() before onPrepared put MediaPlayer into its error state. */
     private var isPrepared = false
+    private var pauseRequested = false
+    private var resumeAtMs = 0L
+    private var truncationRetried = false
     /** Fade in/out length at track edges; 0 = off. Fade only, tracks don't overlap. */
     var fadeMs: Long = 0L
 
@@ -318,6 +321,9 @@ class NothingAudioEngine(private val context: Context) {
         pendingSeekTargetMs = -1L
         releasePlayerOnly()
         holdLocks()
+        pauseRequested = false
+        resumeAtMs = 0L
+        truncationRetried = false
         smoothedBands = FloatArray(12) { 0.08f }
         loadNotificationArtworkAsync(track, token)
         _state.value = AudioEngineState(
@@ -443,7 +449,11 @@ class NothingAudioEngine(private val context: Context) {
                     prepareWatchdogJob?.cancel()
                     val actualDur = player.duration.toLong().takeIf { it > 0L } ?: resolved.durationMs
                     applyPlaybackSpeedInternal(player, desiredSpeed)
-                    val grantedFocus = requestAudioFocusForPlayback()
+                    if (resumeAtMs > 0L) {
+                        runCatching { player.seekTo(resumeAtMs.toInt()) }
+                        resumeAtMs = 0L
+                    }
+                    val grantedFocus = !pauseRequested && requestAudioFocusForPlayback()
                     val activeTrack = track.copy(durationMs = actualDur)
                     if (grantedFocus) {
                         isDucked = false
@@ -465,7 +475,8 @@ class NothingAudioEngine(private val context: Context) {
                         startProgressTelemetry()
                     } else {
                         // Delayed focus or active call — stay prepared and paused cleanly
-                        resumeOnFocusGain = true
+                        resumeOnFocusGain = !pauseRequested
+                        if (pauseRequested) dropLocks()
                         val sessionId = runCatching { player.audioSessionId }.getOrDefault(0)
                         _state.value = _state.value.copy(
                             currentTrack = activeTrack,
@@ -496,6 +507,15 @@ class NothingAudioEngine(private val context: Context) {
 
                 setOnCompletionListener {
                     if (myToken != activeSessionToken) return@setOnCompletionListener
+                    // A dropped connection can look like "completed": resume once from where it cut.
+                    val at = _state.value.currentPositionMs
+                    val full = runCatching { mediaPlayer?.duration?.toLong() }.getOrNull() ?: 0L
+                    if (!truncationRetried && resolvedUrl.startsWith("http") && full > 0L && full - at > 10_000L) {
+                        truncationRetried = true
+                        resumeAtMs = at
+                        playTrack(track, resolved, qualityTier, bitPerfectUsb, allowRetryCallback)
+                        return@setOnCompletionListener
+                    }
                     unregisterBecomingNoisyReceiver()
                     audioVisualizer.pauseCapture()
                     _state.value = _state.value.copy(
@@ -513,6 +533,8 @@ class NothingAudioEngine(private val context: Context) {
                 setOnErrorListener { _, what, extra ->
                     if (myToken != activeSessionToken) return@setOnErrorListener true
                     Log.e("NothingAudioEngine", "MediaPlayer error what=$what extra=$extra")
+                    // Retries continue from here, not 0:00.
+                    resumeAtMs = maxOf(resumeAtMs, _state.value.currentPositionMs)
                     prepareWatchdogJob?.cancel()
                     progressJob?.cancel()
                     unregisterBecomingNoisyReceiver()
@@ -812,7 +834,13 @@ class NothingAudioEngine(private val context: Context) {
     }
 
     fun togglePlayPause(): Boolean {
-        val mp = mediaPlayer?.takeIf { isPrepared } ?: return false
+        if (!isPrepared) {
+            // Still loading: remember the intent instead of dropping the tap.
+            if (_state.value.isBuffering) pauseRequested = !pauseRequested
+            return false
+        }
+        pauseRequested = false
+        val mp = mediaPlayer ?: return false
         val currentlyPlaying = runCatching { mp.isPlaying }.getOrDefault(_state.value.isPlaying)
         return if (currentlyPlaying) {
             pauseInternal(abandonFocus = true, clearResumeFlag = true)

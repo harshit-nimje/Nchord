@@ -14,6 +14,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -53,7 +54,6 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Radio
@@ -583,8 +583,6 @@ fun FullScreenNothingPlayer(
     onOpenTrackOptions: (TrackItem) -> Unit,
     onOpenArtist: (String) -> Unit,
     onChangePlaybackSpeed: (Float) -> Unit,
-    onToggleKaraokeSing: () -> Unit = {},
-    onSelectPlayerTheme: (PlayerThemeMode) -> Unit = {},
     onStartEndlessFlow: () -> Unit = {},
     onAdjustLyricsOffset: (Long) -> Unit = {},
     onResetLyricsOffset: () -> Unit = {}
@@ -621,22 +619,32 @@ fun FullScreenNothingPlayer(
 
     // Extract vibrant album accent color off-main-thread for dot waves
     var extractedAccent by remember { mutableStateOf(Color(0xFFD71921)) }
+    var extractedSecondary by remember { mutableStateOf(Color(0xFFF5F5F7)) }
+    var artCenterRelativeYPx by remember { mutableFloatStateOf(Float.NaN) }
     LaunchedEffect(track.artworkUrl) {
         if (track.artworkUrl.isBlank()) {
             extractedAccent = Color(0xFFD71921)
+            extractedSecondary = Color(0xFFF5F5F7)
             return@LaunchedEffect
         }
         val color = withContext(Dispatchers.Default) {
             extractVibrantArtworkAccent(context, track.artworkUrl)
         }
         if (color != null) {
-            extractedAccent = color
+            extractedAccent = color.first
+            extractedSecondary = color.second
         }
     }
     val smoothAccent by animateColorAsState(
         targetValue = extractedAccent,
         animationSpec = tween(durationMillis = 850),
         label = "player_ambient_accent"
+    )
+
+    val smoothSecondary by animateColorAsState(
+        targetValue = extractedSecondary,
+        animationSpec = tween(durationMillis = 850),
+        label = "player_secondary_accent"
     )
 
     val playBtnInteraction = remember { MutableInteractionSource() }
@@ -774,6 +782,8 @@ fun FullScreenNothingPlayer(
                     isArtworkFocused = isArtworkFocused,
                     glyphReactive = glyphReactive,
                     accentColor = smoothAccent,
+                    secondaryColor = smoothSecondary,
+                    artCenterYPx = artCenterRelativeYPx,
                     staticCutoffYPx = songTitleTopRelativeYPx,
                     onFrameRendered = playerBackdropRig::notifyBackdropMutated
                 )
@@ -809,27 +819,9 @@ fun FullScreenNothingPlayer(
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            FrostedGlassCapsule(
-                                shape = CircleShape,
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                IconButton(
-                                    onClick = onCollapse,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .testTag("collapse_player_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.KeyboardArrowDown,
-                                        contentDescription = stringResource(R.string.cd_close_player),
-                                        tint = MaterialTheme.colorScheme.onBackground
-                                    )
-                                }
-                            }
-
                             // Ordered left-to-right to match horizontal swipe: [Up Next (0), Artwork (1), Lyrics (2)]
                             val panes = listOf(
                                 0 to stringResource(R.string.player_tab_queue),
@@ -885,74 +877,6 @@ fun FullScreenNothingPlayer(
                                 }
                             }
 
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                FrostedGlassCapsule(
-                                    shape = CircleShape,
-                                    modifier = Modifier.size(42.dp)
-                                ) {
-                                    IconButton(
-                                        onClick = onToggleKaraokeSing,
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .testTag("player_karaoke_sing_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = if (karaokeSingEnabled) Icons.Filled.Mic else Icons.Filled.MicOff,
-                                            contentDescription = "Karaoke Sing Mode",
-                                            tint = if (karaokeSingEnabled) smoothAccent else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.74f),
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                }
-
-                                FrostedGlassCapsule(
-                                    shape = CircleShape,
-                                    modifier = Modifier.size(42.dp)
-                                ) {
-                                    IconButton(
-                                        onClick = {
-                                            val nextTheme = when (playerThemeMode) {
-                                                PlayerThemeMode.AURA_GLOW -> PlayerThemeMode.CLASSIPOD
-                                                PlayerThemeMode.CLASSIPOD -> PlayerThemeMode.NOTHING_MATRIX
-                                                PlayerThemeMode.NOTHING_MATRIX -> PlayerThemeMode.AURA_GLOW
-                                            }
-                                            onSelectPlayerTheme(nextTheme)
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .testTag("player_theme_cycle_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Palette,
-                                            contentDescription = "Cycle Player Theme",
-                                            tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.85f),
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                }
-
-                                FrostedGlassCapsule(
-                                    shape = CircleShape,
-                                    modifier = Modifier.size(42.dp)
-                                ) {
-                                    IconButton(
-                                        onClick = { onOpenTrackOptions(track) },
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .testTag("full_player_more_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.MoreHoriz,
-                                            contentDescription = stringResource(R.string.cd_track_options),
-                                            tint = MaterialTheme.colorScheme.onBackground,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    }
-                                }
-                            }
                         }
                     }
 
@@ -962,6 +886,10 @@ fun FullScreenNothingPlayer(
                             .fillMaxWidth()
                             .weight(1f)
                             .padding(vertical = 8.dp),
+                            .onGloballyPositioned { coords ->
+                                artCenterRelativeYPx =
+                                    coords.positionInRoot().y - backdropRootY + coords.size.height / 2f
+                            }
                         contentAlignment = Alignment.Center
                     ) {
                         HorizontalPager(
@@ -1208,7 +1136,9 @@ fun FullScreenNothingPlayer(
                                     text = track.title,
                                     style = MaterialTheme.typography.headlineMedium,
                                     color = MaterialTheme.colorScheme.onBackground,
-                                    modifier = Modifier.fillMaxWidth()
+                                    modifier = Modifier.fillMaxWidth().pointerInput(track.id) {
+                                        detectTapGestures(onLongPress = { onOpenTrackOptions(track) })
+                                    }
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Row(
@@ -1536,6 +1466,8 @@ private fun LivePlayerBackdropStage(
     isArtworkFocused: Boolean,
     glyphReactive: Boolean,
     accentColor: Color,
+    secondaryColor: Color,
+    artCenterYPx: Float,
     staticCutoffYPx: Float,
     onFrameRendered: () -> Unit
 ) {
@@ -1559,9 +1491,10 @@ private fun LivePlayerBackdropStage(
         sixBandSpectrum = if (glyphReactive) activeAudio.sixBandSpectrum else emptyList(),
         trackSignatureKey = trackId,
         trackTitleHint = trackTitleHint,
-        playbackPositionMs = activeAudio.currentPositionMs,
         playbackSpeed = activeAudio.playbackSpeed,
         accentColor = accentColor,
+        secondaryColor = secondaryColor,
+        artCenterYPx = artCenterYPx,
         staticCutoffYPx = staticCutoffYPx,
         onFrameRendered = onFrameRendered,
         modifier = Modifier.fillMaxSize()
@@ -2088,63 +2021,47 @@ private fun SyncedLyricsStage(
 /**
  * Samples a downscaled 40x40 software bitmap to find the richest vibrant hue from the album cover.
  */
+/** Two vivid artwork colours: hue histogram weighted by saturation, so skin and paper don't win. */
 private suspend fun extractVibrantArtworkAccent(
     context: android.content.Context,
     artworkUrl: String
-): Color? {
+): Pair<Color, Color>? {
     return runCatching {
         val request = ImageRequest.Builder(context)
             .data(artworkUrl)
-            .size(40)
+            .size(64)
             .allowHardware(false)
             .build()
-        val drawable = context.imageLoader.execute(request).drawable as? BitmapDrawable
+        val bitmap = (context.imageLoader.execute(request).drawable as? BitmapDrawable)?.bitmap
             ?: return null
-        val bitmap = drawable.bitmap ?: return null
 
-        var bestR = 215f
-        var bestG = 25f
-        var bestB = 33f
-        var bestScore = -1f
-
-        val w = bitmap.width
-        val h = bitmap.height
-        val stepX = (w / 10).coerceAtLeast(1)
-        val stepY = (h / 10).coerceAtLeast(1)
-
-        var y = 0
-        while (y < h) {
-            var x = 0
-            while (x < w) {
-                val px = bitmap.getPixel(x, y)
-                val r = ((px shr 16) and 0xFF) / 255f
-                val g = ((px shr 8) and 0xFF) / 255f
-                val b = (px and 0xFF) / 255f
-
-                val maxC = max(r, max(g, b))
-                val minC = min(r, min(g, b))
-                val chroma = maxC - minC
-                val lum = 0.2126f * r + 0.7152f * g + 0.0722f * b
-
-                if (lum in 0.12f..0.88f) {
-                    val score = chroma * 1.8f + (1f - abs(lum - 0.52f)) * 0.35f
-                    if (score > bestScore) {
-                        bestScore = score
-                        bestR = r
-                        bestG = g
-                        bestB = b
-                    }
-                }
-                x += stepX
+        val weight = FloatArray(24)
+        val hueSum = FloatArray(24)
+        val satSum = FloatArray(24)
+        val hsv = FloatArray(3)
+        for (y in 0 until bitmap.height) {
+            for (x in 0 until bitmap.width) {
+                android.graphics.Color.colorToHSV(bitmap.getPixel(x, y), hsv)
+                if (hsv[1] < 0.25f || hsv[2] < 0.2f) continue
+                val bin = (hsv[0] / 15f).toInt().coerceIn(0, 23)
+                val w = hsv[1] * hsv[1] * hsv[2]
+                weight[bin] += w
+                hueSum[bin] += hsv[0] * w
+                satSum[bin] += hsv[1] * w
             }
-            y += stepY
         }
-
-        if (bestScore < 0.12f) {
-            Color(0xFFDCE2F0)
-        } else {
-            Color(red = bestR, green = bestG, blue = bestB, alpha = 1f)
-        }
+        fun vivid(bin: Int) = Color(
+            android.graphics.Color.HSVToColor(
+                floatArrayOf(hueSum[bin] / weight[bin], (satSum[bin] / weight[bin]).coerceAtLeast(0.7f), 1f)
+            )
+        )
+        val first = weight.indices.maxByOrNull { weight[it] } ?: return null
+        // Black-and-white art: stay monochrome.
+        if (weight[first] < 2f) return Color(0xFFF5F5F7) to Color(0xFFD71921)
+        val second = weight.indices
+            .filter { val d = abs(it - first); minOf(d, 24 - d) >= 4 && weight[it] > weight[first] * 0.08f }
+            .maxByOrNull { weight[it] }
+        vivid(first) to (second?.let { vivid(it) } ?: Color(0xFFF5F5F7))
     }.getOrNull()
 }
 
