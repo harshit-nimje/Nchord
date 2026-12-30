@@ -949,11 +949,16 @@ class ExampleRobolectricTest {
             }
 
             composeTestRule.waitForIdle()
+            // The home hero sits above the feed now, so scroll the lazy list to each card first.
+            composeTestRule.onNodeWithTag("discover_screen_list")
+                .performScrollToNode(androidx.compose.ui.test.hasTestTag("picked_card_save"))
             // Picked for you renders both save (+) and play side-by-side cleanly
             composeTestRule.onNodeWithTag("picked_card_save").assertExists()
             composeTestRule.onNodeWithTag("picked_card_play").assertExists()
 
             // Open playlist manage sheet from Home tile and remove from Home
+            composeTestRule.onNodeWithTag("discover_screen_list")
+                .performScrollToNode(androidx.compose.ui.test.hasTestTag("square_playlist_more_garbage_mix_1"))
             composeTestRule.onNodeWithTag("square_playlist_more_garbage_mix_1").performClick()
             composeTestRule.waitForIdle()
             composeTestRule.onNodeWithTag("home_playlist_manage_sheet").assertExists()
@@ -962,6 +967,8 @@ class ExampleRobolectricTest {
             assertEquals("garbage_mix_1", removedPlaylistId)
 
             // Re-open playlist manage sheet and delete playlist permanently
+            composeTestRule.onNodeWithTag("discover_screen_list")
+                .performScrollToNode(androidx.compose.ui.test.hasTestTag("square_playlist_more_garbage_mix_1"))
             composeTestRule.onNodeWithTag("square_playlist_more_garbage_mix_1").performClick()
             composeTestRule.waitForIdle()
             composeTestRule.onNodeWithTag("home_playlist_action_delete")
