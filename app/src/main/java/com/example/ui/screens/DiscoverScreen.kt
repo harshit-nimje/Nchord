@@ -307,7 +307,6 @@ fun DiscoverScreen(
                 .distinctBy { it.id }
                 .filter { it.id !in unplayableTrackIds }
             NothingHomeHero(
-                isPlaying = isPlaying,
                 canShuffle = pool.isNotEmpty(),
                 onShuffle = {
                     val queue = pool.shuffled()

@@ -451,6 +451,10 @@ object TasteAndSearchRankingEngine {
         if (rawTracks.isEmpty()) {
             return SearchPartitionResult(null, "", "", emptyList())
         }
+        // Mood results come from curated playlists; re-ranking by title words would undo that.
+        if (VibeQuery.parse(query) != null) {
+            return SearchPartitionResult(rawTracks.first(), "VIBE MATCH", rawTracks.first().album, rawTracks.drop(1))
+        }
         val cleanQuery = query.trim()
         val lowerQuery = cleanQuery.lowercase()
         val normQuery = normalizeText(cleanQuery)

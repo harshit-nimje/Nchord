@@ -1492,6 +1492,8 @@ private fun LivePlayerBackdropStage(
         trackSignatureKey = trackId,
         trackTitleHint = trackTitleHint,
         playbackSpeed = activeAudio.playbackSpeed,
+        beatId = if (activeAudio.isRealtimeFftActive) activeAudio.beatId else -1L,
+        beatStrength = activeAudio.beatStrength,
         accentColor = accentColor,
         secondaryColor = secondaryColor,
         artCenterYPx = artCenterYPx,

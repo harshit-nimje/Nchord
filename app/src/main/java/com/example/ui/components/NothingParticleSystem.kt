@@ -76,14 +76,10 @@ data class SongGrooveProfile(
 }
 
 /**
- * Dot matrix driven by a real 2D wave simulation (damped wave equation on a grid twice as fine as
- * the dots). Dots never move; their size and brightness show the water height.
- *
- * - Tone wave: a continuous emitter on a screen edge. Pitch sets its height and frequency,
- *   loudness sets its amplitude.
- * - Beat wave: each kick drops a ring behind the cover art.
- * The wave equation is linear, so the two fields interfere naturally; they are kept apart only to
- * tint each with its own artwork colour.
+ * Two layers that can't cancel each other:
+ * - Ambient: a quiet, slowly shifting aura over the whole grid; loudness sets how strong it is.
+ * - Beats: rings from behind the cover art, run through a damped 2D wave equation.
+ * Each dot shows whichever layer is stronger there. Dots never move.
  */
 class ParticleSystem(val cols: Int = 19, val rows: Int = 33) {
     val count: Int = cols * rows
@@ -96,8 +92,6 @@ class ParticleSystem(val cols: Int = 19, val rows: Int = 33) {
 
     private val simW = (cols - 1) * 2 + 1
     private val simH = (rows - 1) * 2 + 1
-    private var tone = FloatArray(simW * simH)
-    private var tonePrev = FloatArray(simW * simH)
     private var beat = FloatArray(simW * simH)
     private var beatPrev = FloatArray(simW * simH)
     private val damp = FloatArray(simW * simH)
@@ -115,9 +109,9 @@ class ParticleSystem(val cols: Int = 19, val rows: Int = 33) {
     private var liveBlendVel = 0f
     private var prevLow = 0f
     private var sinceKick = 10f
-    private var pitch = 0.4f
+    private var lastBeatId = -1L
     private var loudness = 0f
-    private var phase = 0f
+    private var drift = 0f
     private var accumulator = 0f
 
     init {
@@ -194,13 +188,13 @@ class ParticleSystem(val cols: Int = 19, val rows: Int = 33) {
         }
     }
 
-    /** Continuous emitter on a side edge: low notes start low on screen, high notes high. */
-    private fun driveTone(centerNy: Float) {
-        if (loudness < 0.02f) return
-        val x = if (activeProfile.choreographyMode % 2 == 0) 0 else simW - 1
-        val mid = ((simH - 1) * ((centerNy + 0.28f) - pitch * 0.62f)).toInt().coerceIn(4, simH - 5)
-        val value = sin(phase) * loudness
-        for (k in -4..4) tone[(mid + k) * simW + x] = value * (1f - abs(k) / 6f)
+    /** Soft interference of three slow swells, 0..1. The song picks their shape. */
+    private fun ambientAt(nx: Float, ny: Float): Float {
+        val seed = (activeProfile.signatureKey.hashCode() and 255) / 40f
+        val a = sin(nx * 5.1f + ny * 2.3f + drift * 0.9f + seed)
+        val b = sin(ny * 7.4f - nx * 1.7f - drift * 0.6f + seed * 2f)
+        val c = sin((nx + ny) * 3.2f + drift * 0.37f + sin(drift * 0.21f) * 2f)
+        return (a + b + c + 3f) / 6f
     }
 
     fun step(
@@ -215,53 +209,48 @@ class ParticleSystem(val cols: Int = 19, val rows: Int = 33) {
         upperMid: Float = (mid + treble) * 0.5f,
         songPositionSeconds: Float = -1f,
         playbackSpeed: Float = 1f,
-        centerNy: Float = 0.43f
+        centerNy: Float = 0.43f,
+        beatId: Long = -1L,
+        beatStrength: Float = 0f
     ): Boolean {
         val dt = rawDtSeconds.coerceIn(0.001f, 0.050f)
         val speed = playbackSpeed.coerceIn(0.5f, 2.0f)
 
         if (isPlaying) {
             val bands = floatArrayOf(subBass, bass, lowMid, mid, upperMid, treble)
-            var weight = 0f
-            var moment = 0f
             var peak = 0f
             var sum = 0f
-            for (b in bands.indices) {
-                val v = bands[b].coerceIn(0f, 1f)
-                weight += v * v
-                moment += v * v * b
+            for (band in bands) {
+                val v = band.coerceIn(0f, 1f)
                 sum += v
                 if (v > peak) peak = v
             }
-            // Spectral centroid = perceived pitch/brightness.
-            val targetPitch = if (weight > 0f) ((moment / weight) / 5f - 0.1f) * 1.4f else pitch
-            pitch += (targetPitch.coerceIn(0f, 1f) - pitch) * (dt * 4f)
             val targetLoud = ((peak * 0.6f + sum / 6f * 0.6f - 0.08f) * 1.15f).coerceIn(0f, 1f)
-            loudness += (targetLoud - loudness) * (dt * if (targetLoud > loudness) 18f else 6f)
+            loudness += (targetLoud - loudness) * (dt * 3f)
+            drift += dt * speed * (0.6f + loudness)
 
             sinceKick += dt
             val low = subBass * 0.6f + bass * 0.4f
             val rise = low - prevLow
             prevLow += (low - prevLow) * (dt * 14f).coerceAtMost(1f)
-            if (rise > 0.07f && sinceKick > 0.22f) {
+            if (beatId >= 0L) {
+                // Live audio: the detector on the FFT thread decides.
+                if (lastBeatId >= 0L && beatId != lastBeatId) dropBeat(0.7f + beatStrength, centerNy)
+                lastBeatId = beatId
+            } else if (rise > 0.07f && sinceKick > 0.24f) {
                 sinceKick = 0f
-                dropBeat((0.5f + rise * 2.5f).coerceAtMost(1.4f), centerNy)
+                dropBeat((0.8f + rise * 2.5f).coerceAtMost(1.7f), centerNy)
             }
         } else {
             loudness = 0f
             prevLow = 0f
+            lastBeatId = -1L
         }
 
         accumulator = (accumulator + dt * speed).coerceAtMost(6f / 120f)
         val extraDamp = if (isPlaying) 1f else 0.985f
         while (accumulator >= 1f / 120f) {
             accumulator -= 1f / 120f
-            if (isPlaying) {
-                phase += (1.6f + pitch * 3.6f) * (2f * PI.toFloat() / 120f)
-                driveTone(centerNy)
-            }
-            propagate(tone, tonePrev, extraDamp)
-            tone = tonePrev.also { tonePrev = tone }
             propagate(beat, beatPrev, extraDamp)
             beat = beatPrev.also { beatPrev = beat }
         }
@@ -279,18 +268,23 @@ class ParticleSystem(val cols: Int = 19, val rows: Int = 33) {
                 continue
             }
             val s = (i / cols) * 2 * simW + (i % cols) * 2
-            val a = tone[s]
-            val b = beat[s]
-            val h = (a + b) * 1.7f
-            val floorGlow = if (isPlaying) 0.02f + loudness * 0.04f else 0f
-            grooveRelief[i] = h.coerceIn(-1f, 1f)
-            energy[i] = (abs(h) + floorGlow).coerceIn(0f, 1f)
-            beatMix[i] = abs(b) / (abs(a) + abs(b) + 0.0001f)
-            if (abs(h) > residual) residual = abs(h)
+            val wave = beat[s] * 2.4f
+            val hit = abs(wave).coerceAtMost(1f)
+            // Capped well below a beat so rings always read on top.
+            val aura = if (isPlaying) {
+                val n = ambientAt(restNx[i], restNy[i])
+                0.03f + n * n * (0.10f + loudness * 0.22f)
+            } else {
+                0f
+            }
+            grooveRelief[i] = if (hit > aura) wave.coerceIn(-1f, 1f) else aura
+            energy[i] = maxOf(hit, aura)
+            beatMix[i] = hit / (hit + aura + 0.0001f)
+            if (hit > residual) residual = hit
         }
 
         if (!isPlaying && residual < 0.012f) {
-            tone.fill(0f); tonePrev.fill(0f); beat.fill(0f); beatPrev.fill(0f)
+            beat.fill(0f); beatPrev.fill(0f)
             energy.fill(0f); grooveRelief.fill(0f); beatMix.fill(0f)
             liveBlend = 0f
             liveBlendVel = 0f
@@ -324,6 +318,8 @@ fun NothingParticleMatrixBackdrop(
     trackSignatureKey: String = "",
     trackTitleHint: String = "",
     playbackSpeed: Float = 1f,
+    beatId: Long = -1L,
+    beatStrength: Float = 0f,
     accentColor: Color,
     secondaryColor: Color = accentColor,
     artCenterYPx: Float = Float.NaN,
@@ -344,6 +340,8 @@ fun NothingParticleMatrixBackdrop(
     val currentSpectrum by rememberUpdatedState(spectrum)
     val currentSixBands by rememberUpdatedState(sixBandSpectrum)
     val currentSpeed by rememberUpdatedState(playbackSpeed)
+    val currentBeatId by rememberUpdatedState(beatId)
+    val currentBeatStrength by rememberUpdatedState(beatStrength)
     val currentOnFrameRendered by rememberUpdatedState(onFrameRendered)
 
     val stageAlpha by animateFloatAsState(
@@ -409,7 +407,9 @@ fun NothingParticleMatrixBackdrop(
                     lowMid = lowMid,
                     upperMid = upperMid,
                     playbackSpeed = currentSpeed,
-                    centerNy = cutoffHolder.centerNy
+                    centerNy = cutoffHolder.centerNy,
+                    beatId = currentBeatId,
+                    beatStrength = currentBeatStrength
                 )
                 frameTick++
                 // Refresh 46dp frosted button refraction on alternating frames while keeping Canvas at native 144Hz

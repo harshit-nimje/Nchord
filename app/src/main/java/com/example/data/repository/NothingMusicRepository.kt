@@ -697,8 +697,13 @@ class NothingMusicRepository(
                     return Result.success(sp.tracks)
                 }
             }
+            val vibe = com.example.domain.VibeQuery.parse(query)
+            if (vibe is com.example.domain.VibeQuery.Result.Mood) {
+                val mood = FullStreamEngine.searchMoodTracks(vibe.query, limit, settings.audioQualityTier)
+                if (mood.isNotEmpty()) return Result.success(mood)
+            }
             val tracks = FullStreamEngine.searchFullTracks(
-                query = query,
+                query = (vibe as? com.example.domain.VibeQuery.Result.SimilarTo)?.seed ?: query,
                 limit = limit,
                 qualityTier = settings.audioQualityTier,
                 customPipedNode = settings.customPipedInstance

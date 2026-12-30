@@ -884,6 +884,24 @@ class NothingChordViewModel(
         }
     }
 
+    private fun smartKindFor(referenceId: String): RecentTileKind? = when (referenceId) {
+        "on_repeat" -> RecentTileKind.ON_REPEAT
+        "liked_songs" -> RecentTileKind.LIKED_SONGS
+        "offline_downloads" -> RecentTileKind.DOWNLOADS
+        else -> null
+    }
+
+    private fun com.example.data.local.ScrobbleEntity.toTrack() = TrackItem(
+        id = trackId,
+        title = title,
+        artist = artist,
+        album = album,
+        artworkUrl = artworkUrl,
+        audioStreamUrl = audioStreamUrl,
+        durationMs = durationMs,
+        sourceType = AudioSourceType.entries.firstOrNull { it.name == sourceTypeName } ?: AudioSourceType.YTM_ADFREE
+    )
+
     fun openRecentGridTile(tile: RecentGridTile) {
         triggerHaptic()
         when (tile.kind) {
@@ -919,10 +937,17 @@ class NothingChordViewModel(
                     )
                 )
             }
-            RecentTileKind.ON_REPEAT -> {
-                val list = (recentScrobbles.value + _uiState.value.moodTracks + _uiState.value.featuredTracks)
-                    .distinctBy { it.id }
-                    .take(25)
+            RecentTileKind.ON_REPEAT -> viewModelScope.launch {
+                val history = repository.allScrobblesFlow.first()
+                val recent = repository.recentScrobblesFlow.first()
+                // Only songs you actually played, most played first.
+                val byId = recent.associateBy { it.id }
+                val list = com.example.domain.rankByPlayCount(history, { it.trackId })
+                    .map { byId[it.trackId] ?: it.toTrack() }
+                if (list.isEmpty()) {
+                    emitFeedback("Play a few songs to build On Repeat")
+                    return@launch
+                }
                 pushCollectionPage(
                     CollectionPageState(
                         id = "col_on_repeat",
@@ -997,6 +1022,11 @@ class NothingChordViewModel(
                 openSpotifyPlaylist(sp)
             }
             RecentTileKind.CURATED_PLAYLIST -> {
+                // Tiles saved from personal collections must reopen them, not search their name.
+                smartKindFor(tile.referenceId)?.let {
+                    openRecentGridTile(tile.copy(kind = it))
+                    return
+                }
                 if (tile.referenceId.startsWith("album_lookup_")) {
                     val seedTrack = TrackItem(
                         id = tile.referenceId,
@@ -2051,7 +2081,7 @@ class NothingChordViewModel(
                         activePage.id.removePrefix("col_")
                     )
                 }
-                if (refId.isNotBlank()) {
+                if (refId.isNotBlank() && smartKindFor(refId) == null) {
                     val subtitleToSave = when (activePage.type) {
                         CollectionPageType.ALBUM -> activePage.artistNameForNav ?: activePage.subtitle
                         CollectionPageType.ARTIST -> "ARTIST"

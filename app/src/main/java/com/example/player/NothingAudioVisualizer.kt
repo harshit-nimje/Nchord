@@ -38,6 +38,13 @@ internal class NothingAudioVisualizer(
     private var visualizer: Visualizer? = null
     private var attachedSessionId: Int = -1
 
+    private val beatDetector = com.example.domain.BeatDetector()
+    @Volatile private var beatCount = 0L
+    @Volatile private var beatStrength = 0f
+
+    /** Running beat number and the strength of the latest one. */
+    fun latestBeat(): Pair<Long, Float> = beatCount to beatStrength
+
     private val smoothedSixBands = FloatArray(6) { 0.08f }
     private val rollingFloorSixBands = FloatArray(6) { 0.10f }
     private val latestSixBandsSnapshot = FloatArray(6) { 0.08f }
@@ -97,7 +104,7 @@ internal class NothingAudioVisualizer(
                 releaseVisualizerLocked()
                 try {
                     val range = Visualizer.getCaptureSizeRange()
-                    val captureSize = 512.coerceIn(range[0], range[1])
+                    val captureSize = 1024.coerceIn(range[0], range[1])
                     val maxRate = Visualizer.getMaxCaptureRate()
                     // ~38Hz capture rate captures sharp kick/snare transients off-main-thread
                     val targetRateMilliHz = min(maxRate, 38_000).coerceAtLeast(12_000)
@@ -212,6 +219,18 @@ internal class NothingAudioVisualizer(
 
     private fun processFftFrameOffMainThread(fft: ByteArray, sampleRateHz: Int) {
         val rawSix = extractSixMusicalBandsFromFft(fft, sampleRateHz)
+
+        // Kick onsets from the raw 40-180 Hz bins, before any smoothing hides the attack.
+        val binHz = sampleRateHz.toFloat() / fft.size
+        var low = 0f
+        for (k in 1..(180f / binHz).toInt().coerceIn(1, fft.size / 2 - 1)) {
+            low += kotlin.math.hypot(fft[2 * k].toFloat(), fft[2 * k + 1].toFloat())
+        }
+        val strength = beatDetector.onFrame(ln(1f + low), android.os.SystemClock.elapsedRealtime())
+        if (strength > 0f) {
+            beatStrength = strength
+            beatCount++
+        }
         var peakSignal = 0f
         for (v in rawSix) {
             if (v > peakSignal) peakSignal = v

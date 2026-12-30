@@ -55,6 +55,8 @@ private val IDLE_SIX_BANDS = List(6) { 0.08f }
 
 @Immutable
 data class AudioEngineState(
+    val beatId: Long = 0L,
+    val beatStrength: Float = 0f,
     val currentTrack: TrackItem? = null,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
@@ -1084,7 +1086,10 @@ class NothingAudioEngine(private val context: Context) {
                         runCatching { mp.setVolume(gain, gain) }
                     }
 
+                    val beat = audioVisualizer.latestBeat()
                     _state.value = _state.value.copy(
+                        beatId = beat.first,
+                        beatStrength = beat.second,
                         currentPositionMs = pos,
                         durationMs = dur,
                         glyphSpectrum = twelveBars,

@@ -203,6 +203,17 @@ object FullStreamEngine {
         merged
     }
 
+    /** Songs for a mood or genre, taken from curated playlists. */
+    suspend fun searchMoodTracks(query: String, limit: Int, qualityTier: AudioQualityTier): List<TrackItem> {
+        val lists = searchPlaylists(query, 3).map {
+            fetchSuggestedPlaylistTracks(it, qualityTier, allowTextFallback = false)
+        }
+        return (0 until (lists.maxOfOrNull { it.size } ?: 0))
+            .flatMap { pos -> lists.mapNotNull { it.getOrNull(pos) } }
+            .distinctBy { it.id }
+            .take(limit)
+    }
+
     /**
      * Searches curated & YouTube Music playlists matching any query or genre.
      */
@@ -368,7 +379,8 @@ object FullStreamEngine {
      */
     suspend fun fetchSuggestedPlaylistTracks(
         playlist: SuggestedPlaylist,
-        qualityTier: AudioQualityTier = AudioQualityTier.LOSSLESS_LDAC
+        qualityTier: AudioQualityTier = AudioQualityTier.LOSSLESS_LDAC,
+        allowTextFallback: Boolean = true
     ): List<TrackItem> = withContext(Dispatchers.IO) {
         if (playlist.preloadedTracks.isNotEmpty()) return@withContext playlist.preloadedTracks
         playlistTracksCache.get(playlist.id)?.takeIf { it.isNotEmpty() }?.let { return@withContext it }
@@ -420,6 +432,14 @@ object FullStreamEngine {
                     }
                 }
             }
+        }
+
+        if (!allowTextFallback) return@withContext emptyList()
+
+        // A human-made playlist of the same name beats songs that merely contain the words.
+        searchPlaylists(playlist.title, 1).firstOrNull()?.let { real ->
+            val tracks = fetchSuggestedPlaylistTracks(real, qualityTier, allowTextFallback = false)
+            if (tracks.isNotEmpty()) return@withContext tracks
         }
 
         val candidateQueries = listOf(

@@ -546,4 +546,33 @@ class TextFoldTest {
         org.junit.Assert.assertEquals("beyonce", com.example.domain.foldText("Beyoncé").trim())
         org.junit.Assert.assertEquals("तुम ही हो", com.example.domain.foldText("तुम ही हो!").trim())
     }
+
+    @Test
+    fun `beat detector fires on jumps and ignores steady signal`() {
+        val detector = com.example.domain.BeatDetector()
+        var beats = 0
+        for (frame in 0 until 100) {
+            val energy = if (frame % 10 == 0) 4f else 2f
+            if (detector.onFrame(energy, frame * 50L) > 0f) beats++
+        }
+        assertTrue("beats=$beats", beats in 8..10)
+        val steady = com.example.domain.BeatDetector()
+        for (frame in 0 until 100) assertTrue(steady.onFrame(3f, frame * 50L) == 0f)
+    }
+
+    @Test
+    fun `vibe queries are told apart from titles`() {
+        val parse = com.example.domain.VibeQuery::parse
+        assertTrue(parse("sad hindi songs") != null)
+        assertTrue(parse("songs like Daft Punk") != null)
+        assertTrue(parse("Happy") == null)
+        assertTrue(parse("Like a Prayer") == null)
+        assertTrue(parse("Love Story") == null)
+    }
+
+    @Test
+    fun `on repeat ranks by play count then recency`() {
+        val ranked = com.example.domain.rankByPlayCount(listOf("c", "b", "a", "b", "a", "a"), { it })
+        assertTrue(ranked == listOf("a", "b", "c"))
+    }
 }
