@@ -885,11 +885,11 @@ fun FullScreenNothingPlayer(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .padding(vertical = 8.dp),
+                            .padding(vertical = 8.dp)
                             .onGloballyPositioned { coords ->
                                 artCenterRelativeYPx =
                                     coords.positionInRoot().y - backdropRootY + coords.size.height / 2f
-                            }
+                            },
                         contentAlignment = Alignment.Center
                     ) {
                         HorizontalPager(
