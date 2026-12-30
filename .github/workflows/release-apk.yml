@@ -115,15 +115,16 @@ jobs:
           B64=$(printf '%s' "$B64" | tr -cd 'A-Za-z0-9+/=')
 
           KEYSTORE_FILE="${RUNNER_TEMP}/nchord-release-upload.jks"
-          # The pasted secret can carry 1-3 stray characters at the end, so try the full value then up to 3 trimmed.
+          # The pasted secret can carry 1-3 stray characters at either end, so try the full value and each trimmed variant.
           OK=0
-          for TRIM in 0 1 2 3; do
-            printf '%s' "${B64:0:${#B64}-TRIM}" | base64 -d > "$KEYSTORE_FILE" 2>/dev/null || continue
+          for CAND in "$B64" "${B64%?}" "${B64%??}" "${B64%???}" "${B64#?}" "${B64#??}" "${B64#???}"; do
+            printf '%s' "$CAND" | base64 -d > "$KEYSTORE_FILE" 2>/dev/null || continue
             if keytool -list -keystore "$KEYSTORE_FILE" -alias upload -storepass "$SECRET_STORE_PASSWORD" >/dev/null 2>&1; then
               OK=1
               break
             fi
           done
+          echo "keystore decode: $OK (${#B64} base64 chars)"
           if [ "$OK" != 1 ]; then
             echo "::error::RELEASE_KEYSTORE_BASE64 did not decode to a keystore with alias 'upload' and STORE_PASSWORD."
             exit 1
