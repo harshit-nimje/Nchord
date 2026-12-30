@@ -283,6 +283,8 @@ class NothingChordViewModel(
 
     private var searchDebounceJob: Job? = null
     private var playTrackJob: Job? = null
+    private var retryJob: Job? = null
+    private val shufflePlayed = ArrayDeque<String>()
     private var moodFetchJob: Job? = null
     private var feedbackJob: Job? = null
     private var sleepTimerJob: Job? = null
@@ -295,6 +297,12 @@ class NothingChordViewModel(
     init {
         audioEngine.onTrackEnded = { handleTrackCompleted() }
         audioEngine.onSkipPrevious = { skipPrevious() }
+        audioEngine.onSkipNext = { skipNext() }
+        viewModelScope.launch {
+            repository.glyphSettingsFlow.collect {
+                audioEngine.fadeMs = if (it.automixEnabled) it.automixCrossfadeDurationSec * 1000L else 0L
+            }
+        }
         audioEngine.onStreamError = { failedTrack ->
             retryWithAlternateEngine(failedTrack)
         }
@@ -1912,6 +1920,8 @@ class NothingChordViewModel(
     ) {
         triggerConfirmHaptic()
         playTrackJob?.cancel()
+        retryJob?.cancel()
+        if (contextQueue.map { it.id } != _uiState.value.queue.map { it.id }) shufflePlayed.clear()
         lyricsResyncJob?.cancel()
         streamRetryAttempt = 0
         lastLyricsTrackId = track.id
@@ -2073,7 +2083,8 @@ class NothingChordViewModel(
     }
 
     private fun retryWithAlternateEngine(failedTrack: TrackItem) {
-        viewModelScope.launch {
+        retryJob?.cancel()
+        retryJob = viewModelScope.launch {
             val nextAttempt = streamRetryAttempt + 1
             if (nextAttempt > 3) {
                 repository.markTrackUnplayable(failedTrack.id)
@@ -2159,7 +2170,13 @@ class NothingChordViewModel(
         }
 
         val nextIdx = if (state.shuffleEnabled && q.size > 1) {
-            val pool = q.indices.filter { it != state.currentQueueIndex && isPlayableCandidate(it) }
+            q.getOrNull(state.currentQueueIndex)?.let { shufflePlayed.addLast(it.id) }
+            val others = q.indices.filter { it != state.currentQueueIndex && isPlayableCandidate(it) }
+            var pool = others.filter { q[it].id !in shufflePlayed }
+            if (pool.isEmpty() && state.repeatMode == RepeatModeState.ALL) {
+                shufflePlayed.clear()
+                pool = others
+            }
             if (pool.isNotEmpty()) pool.random() else return
         } else {
             var candidate = state.currentQueueIndex + 1
@@ -2190,7 +2207,10 @@ class NothingChordViewModel(
         val state = _uiState.value
         val q = state.queue
         if (q.isEmpty()) return
-        val prevIdx = (state.currentQueueIndex - 1).coerceAtLeast(0)
+        val fromHistory = if (state.shuffleEnabled) {
+            shufflePlayed.removeLastOrNull()?.let { id -> q.indexOfFirst { it.id == id } }?.takeIf { it >= 0 }
+        } else null
+        val prevIdx = fromHistory ?: (state.currentQueueIndex - 1).coerceAtLeast(0)
         playTrackFromContext(q[prevIdx], q, silentFeedback = true)
     }
 
@@ -2202,8 +2222,9 @@ class NothingChordViewModel(
             return
         }
         if (state.repeatMode == RepeatModeState.ONE) {
-            val current = audioState.value.currentTrack ?: return
-            playTrackFromContext(current, state.queue, silentFeedback = true)
+            // Replay the prepared player: no re-resolve, no re-buffer.
+            audioEngine.seekTo(0L)
+            audioEngine.togglePlayPause()
             return
         }
         skipNext()
@@ -2427,7 +2448,10 @@ class NothingChordViewModel(
                     val db = NothingChordDatabase.getInstance(appCtx)
                     val prefs = NothingPreferencesStore(appCtx)
                     val dlManager = InAppDownloadManager(appCtx)
-                    val repo = NothingMusicRepository(db.musicDao(), prefs, dlManager)
+                    val connectivity = appCtx.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+                    val repo = NothingMusicRepository(db.musicDao(), prefs, dlManager) {
+                        connectivity?.isActiveNetworkMetered == true
+                    }
                     val engine = NothingAudioEngine(appCtx)
                     return NothingChordViewModel(appCtx, repo, engine) as T
                 }

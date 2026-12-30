@@ -33,6 +33,7 @@ internal class LocalAudioStreamProxy(
     private val proxySecret = UUID.randomUUID().toString().replace("-", "")
     private val registeredStreams = ConcurrentHashMap<String, StreamTarget>()
     private val isClosed = AtomicBoolean(false)
+    private val keyOrder = java.util.concurrent.ConcurrentLinkedQueue<String>()
     private val executor = Executors.newCachedThreadPool { runnable ->
         Thread(runnable, "NchordLoopbackProxy").apply { isDaemon = true }
     }
@@ -76,14 +77,12 @@ internal class LocalAudioStreamProxy(
         }
         if (port <= 0) return null
 
-        if (registeredStreams.size > 8) {
-            val iterator = registeredStreams.keys.iterator()
-            if (iterator.hasNext()) {
-                registeredStreams.remove(iterator.next())
-            }
-        }
         val cleanKey = streamKey.replace(Regex("[^a-zA-Z0-9_-]"), "_")
         registeredStreams[cleanKey] = StreamTarget(upstreamUrl = upstreamUrl, headers = headers)
+        keyOrder.remove(cleanKey)
+        keyOrder.add(cleanKey)
+        // Evict oldest first: random eviction could drop the stream that is playing.
+        while (keyOrder.size > 8) keyOrder.poll()?.let { registeredStreams.remove(it) }
         return "http://127.0.0.1:$port/stream/$cleanKey?token=$proxySecret"
     }
 

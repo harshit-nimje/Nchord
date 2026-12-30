@@ -102,6 +102,7 @@ import com.example.ui.MoodChannel
 import com.example.ui.NothingUiState
 import com.example.ui.components.NothingPlaylistMosaicCover
 import com.example.ui.components.NothingSlowMarqueeText
+import com.example.ui.components.NothingHomeHero
 import com.example.ui.components.NothingTrackRow
 import com.example.ui.theme.MonoFontFamily
 
@@ -299,6 +300,21 @@ fun DiscoverScreen(
         contentPadding = PaddingValues(bottom = 196.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp)
     ) {
+        item(key = "home_hero", contentType = "home_hero") {
+            val pool = (uiState.featuredTracks + uiState.moodTracks + offlineTracks)
+                .distinctBy { it.id }
+                .filter { it.id !in unplayableTrackIds }
+            NothingHomeHero(
+                isPlaying = isPlaying,
+                canShuffle = pool.isNotEmpty(),
+                onShuffle = {
+                    val queue = pool.shuffled()
+                    queue.firstOrNull()?.let { onPlayTrack(it, queue) }
+                },
+                modifier = Modifier.padding(horizontal = 20.dp)
+            )
+        }
+
         // 1. Minimal Collector Filter Strip (All • Playlists • Spotify • YouTube • Offline) + Genre Pills
         item(key = "home_collector_filter_bar", contentType = "home_filter_bar") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {

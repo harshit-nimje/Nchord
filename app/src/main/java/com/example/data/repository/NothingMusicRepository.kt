@@ -61,8 +61,12 @@ enum class PinToggleOutcome {
 class NothingMusicRepository(
     private val musicDao: MusicDao,
     private val prefsStore: NothingPreferencesStore,
-    private val downloadManager: InAppDownloadManager
+    private val downloadManager: InAppDownloadManager,
+    private val isMeteredNetwork: () -> Boolean = { false }
 ) {
+    private fun streamTier(settings: com.example.data.model.GlyphSettings) =
+        if (isMeteredNetwork()) settings.mobileAudioQualityTier else settings.audioQualityTier
+
     private val lrcLibApi = NetworkModule.lrcLibApi
     private val spotifyAccountsApi = NetworkModule.spotifyAccountsApi
     private val spotifyWebApi = NetworkModule.spotifyWebApi
@@ -1131,7 +1135,7 @@ class NothingMusicRepository(
         val settings = prefsStore.glyphSettingsFlow.first()
         return FullStreamEngine.resolveFullLengthStream(
             track = track,
-            qualityTier = settings.audioQualityTier,
+            qualityTier = streamTier(settings),
             customPipedNode = settings.customPipedInstance,
             forceAlternate = effectiveAttempt > 0,
             attemptIndex = effectiveAttempt
@@ -1171,7 +1175,7 @@ class NothingMusicRepository(
         if (track.sourceType == AudioSourceType.LOCAL_FILE) return
         if (isTrackDownloadedOffline(track.id)) return
         val settings = prefsStore.glyphSettingsFlow.first()
-        if (FullStreamEngine.getCachedStream(track.id, settings.audioQualityTier) != null) return
+        if (FullStreamEngine.getCachedStream(track.id, streamTier(settings)) != null) return
         runCatching { resolvePlayableStream(track) }
     }
 

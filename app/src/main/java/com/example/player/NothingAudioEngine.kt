@@ -80,6 +80,29 @@ class NothingAudioEngine(private val context: Context) {
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
     private var mediaPlayer: MediaPlayer? = null
+    /** start()/seekTo() before onPrepared put MediaPlayer into its error state. */
+    private var isPrepared = false
+    /** Fade in/out length at track edges; 0 = off. Fade only, tracks don't overlap. */
+    var fadeMs: Long = 0L
+
+    // setWakeMode covers playback; these cover the gap between tracks and keep Wi-Fi up with screen off.
+    private val transitionLock = (context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager)
+        ?.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "nchord:transition")
+        ?.apply { setReferenceCounted(false) }
+    @Suppress("DEPRECATION")
+    private val wifiLock = (context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager)
+        ?.createWifiLock(android.net.wifi.WifiManager.WIFI_MODE_FULL_HIGH_PERF, "nchord:stream")
+        ?.apply { setReferenceCounted(false) }
+
+    private fun holdLocks() {
+        runCatching { transitionLock?.acquire(60_000L) }
+        runCatching { wifiLock?.acquire() }
+    }
+
+    private fun dropLocks() {
+        runCatching { if (transitionLock?.isHeld == true) transitionLock.release() }
+        runCatching { if (wifiLock?.isHeld == true) wifiLock.release() }
+    }
     private var progressJob: Job? = null
     private var prepareWatchdogJob: Job? = null
     private var artworkLoadJob: Job? = null
@@ -135,6 +158,7 @@ class NothingAudioEngine(private val context: Context) {
 
     var onTrackEnded: (() -> Unit)? = null
     var onSkipPrevious: (() -> Unit)? = null
+    var onSkipNext: (() -> Unit)? = null
     var onStreamError: ((TrackItem) -> Unit)? = null
 
     private var mediaSession: MediaSession? = runCatching {
@@ -153,7 +177,7 @@ class NothingAudioEngine(private val context: Context) {
                 }
 
                 override fun onSkipToNext() {
-                    onTrackEnded?.invoke()
+                    onSkipNext?.invoke()
                 }
 
                 override fun onSkipToPrevious() {
@@ -174,7 +198,7 @@ class NothingAudioEngine(private val context: Context) {
                 when (action) {
                     NothingMediaPlaybackService.ACTION_PREV -> onSkipPrevious?.invoke() ?: seekTo(0L)
                     NothingMediaPlaybackService.ACTION_PLAY_PAUSE -> togglePlayPause()
-                    NothingMediaPlaybackService.ACTION_NEXT -> onTrackEnded?.invoke()
+                    NothingMediaPlaybackService.ACTION_NEXT -> onSkipNext?.invoke()
                 }
             }
         }
@@ -293,6 +317,7 @@ class NothingAudioEngine(private val context: Context) {
         resumeOnFocusGain = false
         pendingSeekTargetMs = -1L
         releasePlayerOnly()
+        holdLocks()
         smoothedBands = FloatArray(12) { 0.08f }
         loadNotificationArtworkAsync(track, token)
         _state.value = AudioEngineState(
@@ -328,6 +353,7 @@ class NothingAudioEngine(private val context: Context) {
         val myToken = ++activeSessionToken
         resumeOnFocusGain = false
         releasePlayerOnly()
+        holdLocks()
 
         val resolvedUrl = resolved.url
         if (resolvedUrl.isNullOrBlank()) {
@@ -374,6 +400,18 @@ class NothingAudioEngine(private val context: Context) {
         try {
             val mp = MediaPlayer().apply {
                 setAudioAttributes(playbackAudioAttributes)
+                setWakeMode(context.applicationContext, android.os.PowerManager.PARTIAL_WAKE_LOCK)
+                setOnInfoListener { _, what, _ ->
+                    if (myToken == activeSessionToken) {
+                        when (what) {
+                            MediaPlayer.MEDIA_INFO_BUFFERING_START ->
+                                _state.value = _state.value.copy(isBuffering = true)
+                            MediaPlayer.MEDIA_INFO_BUFFERING_END ->
+                                _state.value = _state.value.copy(isBuffering = false)
+                        }
+                    }
+                    false
+                }
 
                 when {
                     resolvedUrl.startsWith("/") || resolvedUrl.startsWith("file://") -> {
@@ -401,6 +439,7 @@ class NothingAudioEngine(private val context: Context) {
                         runCatching { player.release() }
                         return@setOnPreparedListener
                     }
+                    isPrepared = true
                     prepareWatchdogJob?.cancel()
                     val actualDur = player.duration.toLong().takeIf { it > 0L } ?: resolved.durationMs
                     applyPlaybackSpeedInternal(player, desiredSpeed)
@@ -467,6 +506,7 @@ class NothingAudioEngine(private val context: Context) {
                         isRealtimeFftActive = false
                     )
                     progressJob?.cancel()
+                    dropLocks()
                     onTrackEnded?.invoke()
                 }
 
@@ -488,6 +528,7 @@ class NothingAudioEngine(private val context: Context) {
                     } else if (allowRetryCallback && onStreamError != null) {
                         onStreamError?.invoke(track)
                     } else {
+                        dropLocks()
                         _state.value = _state.value.copy(
                             isPlaying = false,
                             isBuffering = false,
@@ -507,9 +548,9 @@ class NothingAudioEngine(private val context: Context) {
                 prepareAsync()
             }
             mediaPlayer = mp
-            // 7.2s watchdog prevents silent socket hangs during prepareAsync()
+            // 15s watchdog prevents silent socket hangs during prepareAsync()
             prepareWatchdogJob = engineScope.launch {
-                delay(7_200L)
+                delay(15_000L)
                 if (myToken == activeSessionToken && _state.value.isBuffering && !_state.value.isPlaying) {
                     Log.w("NothingAudioEngine", "prepareAsync watchdog timeout — cascading to alternate engine")
                     releasePlayerOnly()
@@ -676,9 +717,10 @@ class NothingAudioEngine(private val context: Context) {
             abandonAudioFocusInternal()
         }
         try {
-            if (mp.isPlaying) {
+            if (isPrepared && mp.isPlaying) {
                 mp.pause()
             }
+            dropLocks()
             progressJob?.cancel()
             val pos = runCatching { mp.currentPosition.toLong() }.getOrDefault(_state.value.currentPositionMs)
             _state.value = _state.value.copy(
@@ -708,6 +750,7 @@ class NothingAudioEngine(private val context: Context) {
         return try {
             isDucked = false
             runCatching { mp.setVolume(1.0f, 1.0f) }
+            holdLocks()
             mp.start()
             applyPlaybackSpeedInternal(mp, desiredSpeed)
             registerBecomingNoisyReceiver()
@@ -769,7 +812,7 @@ class NothingAudioEngine(private val context: Context) {
     }
 
     fun togglePlayPause(): Boolean {
-        val mp = mediaPlayer ?: return false
+        val mp = mediaPlayer?.takeIf { isPrepared } ?: return false
         val currentlyPlaying = runCatching { mp.isPlaying }.getOrDefault(_state.value.isPlaying)
         return if (currentlyPlaying) {
             pauseInternal(abandonFocus = true, clearResumeFlag = true)
@@ -794,7 +837,7 @@ class NothingAudioEngine(private val context: Context) {
         pendingSeekTargetMs = target
         pendingSeekDeadlineElapsedMs = SystemClock.elapsedRealtime() + 1_100L
         _state.value = _state.value.copy(currentPositionMs = target)
-        val mp = mediaPlayer ?: return
+        val mp = mediaPlayer?.takeIf { isPrepared } ?: return
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 mp.seekTo(target, MediaPlayer.SEEK_CLOSEST_SYNC)
@@ -1003,6 +1046,16 @@ class NothingAudioEngine(private val context: Context) {
                         realtimeActive = false
                     }
 
+                    if (!isDucked) {
+                        val fade = fadeMs
+                        val gain = if (fade > 0L) {
+                            (minOf(pos, (dur - pos).coerceAtLeast(0L)).toFloat() / fade).coerceIn(0.05f, 1f)
+                        } else {
+                            1f
+                        }
+                        runCatching { mp.setVolume(gain, gain) }
+                    }
+
                     _state.value = _state.value.copy(
                         currentPositionMs = pos,
                         durationMs = dur,
@@ -1068,6 +1121,7 @@ class NothingAudioEngine(private val context: Context) {
     }
 
     private fun releasePlayerOnly() {
+        isPrepared = false
         prepareWatchdogJob?.cancel()
         progressJob?.cancel()
         unregisterBecomingNoisyReceiver()
@@ -1084,6 +1138,8 @@ class NothingAudioEngine(private val context: Context) {
 
     fun release() {
         activeSessionToken++
+        isPrepared = false
+        dropLocks()
         resumeOnFocusGain = false
         artworkLoadJob?.cancel()
         prepareWatchdogJob?.cancel()

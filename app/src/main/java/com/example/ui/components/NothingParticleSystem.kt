@@ -86,7 +86,7 @@ data class SongGrooveProfile(
  * - Song-specific wave geometry ([SongGrooveProfile]) is precomputed into lookup tables once per
  *   track switch rather than recalculated per frame.
  * - Real-time spectral onset detection (`beatKick` & `snareSnap`) combined with tempo-locked beat
- *   wavefronts drives wide-range dot diameter sculpting (`0.50dp` dark valleys up to `5.35dp`
+ *   ripples drive wide-range dot diameter sculpting (`0.50dp` dark valleys up to `5.35dp`
  *   luminous beat crests) and expanding kick shockwave rings across the fixed grid.
  * - Dots at or below [staticCutoffYPx] (song title and transport region) remain strictly stitched
  *   in their calm static baseline state with zero animation and skip per-frame wave integration.
@@ -108,22 +108,14 @@ class ParticleSystem(
     val colorWave = FloatArray(count)
     private val velEnergy = FloatArray(count)
 
-    // Precomputed static per-dot polar/Cartesian geometry (immutable for grid dimensions)
-    private val radialDistLut = FloatArray(count)
-    private val polarThetaLut = FloatArray(count)
-    private val twinSourceDistALut = FloatArray(count)
-    private val twinSourceDistBLut = FloatArray(count)
-    private val haloRingLut = FloatArray(count)
-    private val outerFieldLut = FloatArray(count)
     internal val topEdgeFadeLut = FloatArray(count)
 
-    // Song-seeded spatial phase LUTs (recomputed only when track changes)
-    private val bassDistPhase = FloatArray(count)
-    private val twinInterferenceBase = FloatArray(count)
-    private val diamondPhaseX = FloatArray(count)
-    private val diamondPhaseY = FloatArray(count)
-    private val spiralBasePhase = FloatArray(count)
-    private val trebleBasePhase = FloatArray(count)
+    // Ripple pool: every heard kick drops a ring at a new spot.
+    private val ripX = FloatArray(RIPPLES)
+    private val ripY = FloatArray(RIPPLES)
+    private val ripAge = FloatArray(RIPPLES) { 99f }
+    private val ripPower = FloatArray(RIPPLES)
+    private var ripCount = 0
 
     // Cached pixel coordinates updated only when Canvas geometry changes
     private val cachedPx = FloatArray(count)
@@ -149,72 +141,38 @@ class ParticleSystem(
     private var sinceKick = 10f
     private var phaseError = 0f
     private var snareSnap: Float = 0f
-    private var shockwaveRadius: Float = 0.14f
-
-    // Normalized center of the circular vinyl platter in the upper-middle stage
-    private val centerNx = 0.50f
-    private val centerNy = 0.36f
+    private var wanderClock: Float = 0f
 
     init {
         var idx = 0
         for (r in 0 until rows) {
             val ny = if (rows > 1) r.toFloat() / (rows - 1).toFloat() else 0.5f
-            val ry = (ny - centerNy) * 1.40f
             val topFade = if (ny < 0.07f) (ny / 0.07f).coerceIn(0.32f, 1f) else 1f
             for (c in 0 until cols) {
-                val nx = if (cols > 1) c.toFloat() / (cols - 1).toFloat() else 0.5f
-                val rx = nx - centerNx
-                val dist = sqrt(rx * rx + ry * ry).coerceAtLeast(0.001f)
-                val theta = atan2(ry, rx)
-                val distFromHalo = dist - 0.33f
-
-                // Dual stereo driver focal points for Twin-Interference choreography
-                val ax = nx - 0.24f
-                val ay = (ny - 0.30f) * 1.32f
-                val bx = nx - 0.76f
-                val by = (ny - 0.42f) * 1.32f
-
-                restNx[idx] = nx
+                restNx[idx] = if (cols > 1) c.toFloat() / (cols - 1).toFloat() else 0.5f
                 restNy[idx] = ny
-                radialDistLut[idx] = dist
-                polarThetaLut[idx] = theta
-                twinSourceDistALut[idx] = sqrt(ax * ax + ay * ay)
-                twinSourceDistBLut[idx] = sqrt(bx * bx + by * by)
-                haloRingLut[idx] = exp(-(distFromHalo * distFromHalo) / 0.125f)
-                outerFieldLut[idx] = (1.08f - dist * 0.44f).coerceIn(0.28f, 1f)
                 topEdgeFadeLut[idx] = topFade
                 idx++
             }
         }
-        rebuildSongPhaseLuts(activeProfile)
     }
 
-    /**
-     * Reconfigures the dot-matrix spatial wave LUTs when a new song loads. No-op if unchanged.
-     */
+    /** Changes wave character when a new song loads. No-op if unchanged. */
     fun configureTrackSignature(trackKey: String, titleHint: String = "") {
         val candidateKey = "${trackKey.ifBlank { "default_nchord_groove" }}|$titleHint"
         if (candidateKey == activeProfile.signatureKey) return
-        val nextProfile = SongGrooveProfile.fromTrack(trackKey, titleHint)
-        activeProfile = nextProfile
-        rebuildSongPhaseLuts(nextProfile)
+        activeProfile = SongGrooveProfile.fromTrack(trackKey, titleHint)
     }
 
-    private fun rebuildSongPhaseLuts(profile: SongGrooveProfile) {
-        val lobesF = profile.lobeCount.toFloat()
-        for (i in 0 until count) {
-            val nx = restNx[i]
-            val ny = restNy[i]
-            val dist = radialDistLut[i]
-            val theta = polarThetaLut[i]
-
-            bassDistPhase[i] = dist * profile.ringFrequency
-            twinInterferenceBase[i] = (twinSourceDistALut[i] - twinSourceDistBLut[i]) * (profile.ringFrequency * 0.85f)
-            diamondPhaseX[i] = (nx - centerNx) * profile.latticeFreqX
-            diamondPhaseY[i] = (ny - centerNy) * profile.latticeFreqY
-            spiralBasePhase[i] = theta * lobesF + dist * profile.spiralTwist
-            trebleBasePhase[i] = nx * (14f + lobesF * 2.1f) - ny * (11f + lobesF * 1.6f)
-        }
+    private fun spawnRipple(power: Float, maxNy: Float) {
+        val slot = ripCount % RIPPLES
+        ripCount++
+        val seed = (activeProfile.signatureKey.hashCode() and 1023) / 1024f
+        // Low-discrepancy sequence: consecutive hits land far apart.
+        ripX[slot] = (seed + ripCount * 0.618034f) % 1f
+        ripY[slot] = ((seed + ripCount * 0.414214f) % 1f) * maxNy.coerceAtMost(1f)
+        ripAge[slot] = 0f
+        ripPower[slot] = power.coerceIn(0.35f, 1f)
     }
 
     internal fun ensurePixelGrid(padX: Float, padY: Float, usableW: Float, usableH: Float) {
@@ -279,7 +237,6 @@ class ParticleSystem(
             val bassRise = (lowPunch - prevLowEnergy).coerceAtLeast(0f)
             prevLowEnergy += (lowPunch - prevLowEnergy) * (dt * 15f).coerceIn(0f, 1f)
 
-            val prevKick = beatKick
             beatKick = (beatKick * exp(-dt * 8.2f) + bassRise * 3.1f + (lowPunch - 0.42f).coerceAtLeast(0f) * dt * 5.2f)
                 .coerceIn(0f, 1f)
             if (bassRise > 0.085f && sinceKick > 0.28f) {
@@ -287,15 +244,13 @@ class ParticleSystem(
                 phaseError = floor(beatPhase + 0.5f) - beatPhase
                 sinceKick = 0f
             }
-            // Re-trigger expanding shockwave ring from vinyl edge when a sharp kick hits
-            if (bassRise > 0.085f && prevKick < 0.58f) {
-                shockwaveRadius = 0.16f
-            } else {
-                shockwaveRadius += dt * (0.95f + beatKick * 1.35f) * speed
-                if (shockwaveRadius > 1.18f) {
-                    shockwaveRadius = 0.16f + (shockwaveRadius - 1.18f)
-                }
+            // New ripple per kick; keep one alive through drumless passages.
+            val youngest = ripAge.minOrNull() ?: 99f
+            if ((bassRise > 0.085f && youngest > 0.22f) || youngest > 1.4f) {
+                spawnRipple(0.4f + bassRise * 3f, clampedCutoffNy)
             }
+            for (k in 0 until RIPPLES) ripAge[k] += dt * speed
+            wanderClock += dt * speed
 
             // 2. Snare / Clap / Vocal transient detector -> crisp geometric harmonic accent
             val highPunch = m * 0.38f + um * 0.38f + t * 0.24f
@@ -318,77 +273,36 @@ class ParticleSystem(
 
         var maxResidual = abs(targetBlend - liveBlend) + abs(liveBlendVel) * 0.1f
 
-        // Wave phases follow the tracked beat.
-        val beatsElapsed = beatPhase
-        val beatFloor = floor(beatsElapsed)
-        val barBeat = beatFloor.toInt() and 3
-        val tempoPulse = exp(-sinceKick * 4f) // only real hits pulse
-
-        // Beat-locked phase shifts (exactly 1 full wave cycle per 2 beats -> locked to song rhythm!)
-        val radialWaveTravel = beatsElapsed * PI.toFloat()
-        val harmonicShiftX = beatsElapsed * (PI.toFloat() * 0.5f) + if (barBeat == 1 || barBeat == 3) 0.55f else 0f
-        val harmonicShiftY = beatsElapsed * (PI.toFloat() * 0.5f)
-        val spiralRotation = beatsElapsed * (PI.toFloat() * 0.65f)
-        val trebleTravel = beatsElapsed * (PI.toFloat() * 1.25f)
-
-        // Overall acoustic energy envelope: deep calm in quiet passages, explosive punch on loud drops
         val overallAcousticPower = (
             sb * 0.30f + b * 0.24f + lm * 0.12f + m * 0.16f + um * 0.10f + t * 0.08f
             ).coerceIn(0f, 1f)
-        val rhythmicPulseBoost = (beatKick * 0.40f + snareSnap * 0.14f + tempoPulse * overallAcousticPower * 0.30f)
+        val tempoPulse = exp(-sinceKick * 4f) // only real hits pulse
+        val boost = (beatKick * 0.40f + snareSnap * 0.14f + tempoPulse * overallAcousticPower * 0.30f)
             .coerceIn(0f, 1f)
+        val drive = (0.10f + overallAcousticPower * 0.66f + boost * 0.62f).coerceIn(0f, 1.3f)
+        val travel = beatPhase * PI.toFloat()
 
-        // Mode-specific choreography weights so songs visually feel distinct from one another
+        // Swell direction keeps turning; two emitters drift over the whole field.
         val mode = profile.choreographyMode
-        val radialWeight: Float
-        val twinWeight: Float
-        val latticeWeight: Float
-        val spiralWeight: Float
-        when (mode) {
-            0 -> { // Concentric Platter Shockwave + Chladni Cross
-                radialWeight = 0.52f + beatKick * 0.34f
-                twinWeight = 0.08f
-                latticeWeight = 0.24f + snareSnap * 0.26f
-                spiralWeight = 0.16f + um * 0.14f
-            }
-            1 -> { // Twin-Driver Stereo Interference
-                radialWeight = 0.24f + beatKick * 0.26f
-                twinWeight = 0.44f + lm * 0.22f + m * 0.20f
-                latticeWeight = 0.18f + snareSnap * 0.20f
-                spiralWeight = 0.14f + t * 0.16f
-            }
-            2 -> { // Chladni Cymatic Standing Plate (morphs cleanly on backbeats)
-                radialWeight = 0.26f + beatKick * 0.28f
-                twinWeight = 0.14f
-                latticeWeight = 0.46f + m * 0.24f + snareSnap * 0.28f
-                spiralWeight = 0.14f + um * 0.16f
-            }
-            else -> { // Harmonic Multi-Lobe Spiral Strobe
-                radialWeight = 0.28f + beatKick * 0.28f
-                twinWeight = 0.12f + lm * 0.14f
-                latticeWeight = 0.18f + snareSnap * 0.18f
-                spiralWeight = 0.44f + m * 0.20f + um * 0.22f
-            }
-        }
-        val trebleWeight = 0.12f + t * 0.28f + snareSnap * 0.14f
-        val weightNorm = 1f / (radialWeight + twinWeight + latticeWeight + spiralWeight + trebleWeight).coerceAtLeast(0.5f)
-
-        // Dynamic drive scales near zero in silence (~0.06) and surges to ~1.28 on beat hits
-        val haloDrive = (0.08f + overallAcousticPower * 0.66f + rhythmicPulseBoost * 0.62f).coerceIn(0f, 1.32f)
-        val outerDrive = (0.05f + overallAcousticPower * 0.52f + rhythmicPulseBoost * 0.56f).coerceIn(0f, 1.18f)
+        val angle = mode * 1.57f + wanderClock * 0.11f + sin(wanderClock * 0.23f) * 1.2f
+        val dirX = cos(angle)
+        val dirY = sin(angle)
+        val ax = 0.5f + 0.46f * sin(wanderClock * 0.31f + mode)
+        val ay = 0.35f + 0.30f * cos(wanderClock * 0.19f)
+        val bx = 0.5f + 0.46f * cos(wanderClock * 0.17f + 2f)
+        val by = 0.40f + 0.34f * sin(wanderClock * 0.27f + 1f)
+        val freq = profile.ringFrequency * 0.65f
+        val aspect = 1.7f
 
         val reliefLerp = (dt * 18.0f).coerceIn(0f, 1f)
         val colorLerp = (dt * 12.0f).coerceIn(0f, 1f)
-        val currentShockR = shockwaveRadius
 
         for (i in 0 until count) {
             if (restNy[i] > clampedCutoffNy) {
-                if (energy[i] != 0f || velEnergy[i] != 0f || grooveRelief[i] != 0f || colorWave[i] != 0f) {
-                    energy[i] = 0f
-                    velEnergy[i] = 0f
-                    grooveRelief[i] = 0f
-                    colorWave[i] = 0f
-                }
+                energy[i] = 0f
+                velEnergy[i] = 0f
+                grooveRelief[i] = 0f
+                colorWave[i] = 0f
                 continue
             }
 
@@ -397,64 +311,44 @@ class ParticleSystem(
             var targetColorShift = 0f
 
             if (isPlaying) {
-                // 1. Tempo-locked radial bass wave
-                val bassRingRaw = sin(bassDistPhase[i] - radialWaveTravel)
-                val halfRing = 0.5f + 0.5f * bassRingRaw
-                val bassCrest = halfRing * halfRing
+                val nx = restNx[i]
+                val ny = restNy[i]
+                val swell = sin((nx * dirX + ny * aspect * dirY) * freq - travel)
 
-                // 2. Stereo twin-source wave interference
-                val twinWave = cos(twinInterferenceBase[i] + harmonicShiftX * 1.4f)
+                val adx = nx - ax
+                val ady = (ny - ay) * aspect
+                val aDist = sqrt(adx * adx + ady * ady)
+                val bdx = nx - bx
+                val bdy = (ny - by) * aspect
+                val bDist = sqrt(bdx * bdx + bdy * bdy)
+                val mids = sin(aDist * freq * 1.2f - travel * 1.3f) * exp(-aDist * 2.2f)
+                val highs = sin(bDist * freq * 1.9f - travel * 2f) * exp(-bDist * 2.8f)
 
-                // 3. Chladni standing/travelling cymatic plate
-                val dxPhase = diamondPhaseX[i]
-                val dyPhase = diamondPhaseY[i]
-                val chladniWave = if (mode == 2) {
-                    (cos(dxPhase + harmonicShiftX) * cos(dyPhase - harmonicShiftY) -
-                        sin(dyPhase * 0.85f + harmonicShiftX) * sin(dxPhase * 0.85f - harmonicShiftY))
-                        .coerceIn(-1f, 1f)
-                } else {
-                    sin(dxPhase + harmonicShiftX) * cos(dyPhase - harmonicShiftY)
+                var ripple = 0f
+                for (k in 0 until RIPPLES) {
+                    val age = ripAge[k]
+                    if (age > 1.8f) continue
+                    val dx = nx - ripX[k]
+                    val dy = (ny - ripY[k]) * aspect
+                    val delta = sqrt(dx * dx + dy * dy) - age * 0.8f
+                    if (abs(delta) < 0.22f) {
+                        ripple += exp(-(delta * delta) / 0.006f) * ripPower[k] * exp(-age * 1.6f)
+                    }
                 }
+                ripple = ripple.coerceAtMost(1f)
 
-                // 4. Multi-lobe vinyl groove spiral
-                val spiralGroove = cos(spiralBasePhase[i] - spiralRotation)
+                val combined = (swell * (0.45f + b * 0.3f) +
+                    mids * (0.4f + lm * 0.4f + m * 0.4f) +
+                    highs * (0.3f + um * 0.4f + t * 0.5f + snareSnap * 0.4f)).coerceIn(-1f, 1f)
+                val crest = ((combined + 0.2f) / 1.2f).coerceIn(0f, 1f)
 
-                // 5. Treble shimmer ribbon
-                val trebleRibbon = sin(trebleBasePhase[i] + trebleTravel)
-
-                // Physical expanding kick-drum shockwave ring across the stationary grid
-                val shockDelta = radialDistLut[i] - currentShockR
-                val kickShockRing = exp(-(shockDelta * shockDelta) / 0.014f) * (0.35f + beatKick * 0.65f)
-
-                val combinedWave = (
-                    (bassRingRaw * radialWeight +
-                        twinWave * twinWeight +
-                        chladniWave * latticeWeight +
-                        spiralGroove * spiralWeight +
-                        trebleRibbon * trebleWeight) * weightNorm
-                    ).coerceIn(-1f, 1f)
-
-                // Amplify relief contrast with live acoustic power so quiet sections flatten calmly and beats carve deeply
-                val grooveContrast = (0.34f + overallAcousticPower * 0.46f + rhythmicPulseBoost * 0.42f).coerceIn(0.25f, 1.22f)
-                targetRelief = (combinedWave * grooveContrast + kickShockRing * 0.45f).coerceIn(-1f, 1f)
-
-                // Sharp crest shaping: suppresses muddy mid-tones so wave ridges read as crisp geometric patterns
-                val positiveCrest = ((combinedWave + 0.18f) * (1f / 1.18f)).coerceIn(0f, 1f)
-                val sculptedCrest = positiveCrest * positiveCrest
-
-                targetE = (
-                    haloRingLut[i] * ((0.44f * bassCrest + 0.56f * sculptedCrest) * haloDrive + kickShockRing * 0.46f) +
-                        outerFieldLut[i] * (sculptedCrest * outerDrive + kickShockRing * 0.38f)
-                    ).coerceIn(0f, 1f)
-
-                targetColorShift = (
-                    0.46f * bassCrest +
-                        0.34f * kickShockRing.coerceIn(0f, 1f) +
-                        0.20f * (0.5f + 0.5f * spiralGroove)
-                    ).coerceIn(0f, 1f)
+                targetE = ((0.05f + crest * crest) * drive + ripple * 0.9f).coerceIn(0f, 1f)
+                targetRelief = (combined * (0.5f + overallAcousticPower * 0.5f + boost * 0.4f) + ripple * 0.6f)
+                    .coerceIn(-1f, 1f)
+                targetColorShift = (ripple + crest * 0.35f).coerceIn(0f, 1f)
             }
 
-            // Fast spring-damped thickness & luminance energy (strictly zero positional displacement)
+            // Spring-damped thickness & luminance (dots never move)
             val curE = energy[i]
             val curVe = velEnergy[i]
             val ae = (targetE - curE) * stiffness - damping * curVe
@@ -469,9 +363,7 @@ class ParticleSystem(
             colorWave[i] = colorWave[i] + (targetColorShift - colorWave[i]) * colorLerp
 
             val residual = ne + abs(nve) * 0.05f + abs(nextRelief) * 0.15f
-            if (residual > maxResidual) {
-                maxResidual = residual
-            }
+            if (residual > maxResidual) maxResidual = residual
         }
 
         if (!isPlaying && maxResidual < 0.008f) {
@@ -485,6 +377,7 @@ class ParticleSystem(
             liveBlendVel = 0f
             beatKick = 0f
             snareSnap = 0f
+            ripAge.fill(99f)
             return false
         }
 
@@ -513,6 +406,8 @@ class ParticleSystem(
     }
 
     companion object {
+        private const val RIPPLES = 5
+
         /**
          * Fast branchless polynomial approximation of `x.pow(1.06f)` on `[0, 1]`.
          * Exact at `x = 0` and `x = 1`, monotonically increasing, max absolute error < 0.009,
