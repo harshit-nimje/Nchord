@@ -2,9 +2,6 @@ name: Build APK & Publish Release
 
 on:
   push:
-    branches:
-      - main
-      - master
     tags:
       - "v*"
   pull_request:
@@ -14,19 +11,13 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: "Release tag to build & publish (e.g. v1.0.0)"
+        description: "Release tag to build & publish (e.g. v2.1.2)"
         required: true
-        default: "v1.0.0"
         type: string
       publish_release:
-        description: "Create or update GitHub Release with signed APKs"
+        description: "Create or update the GitHub Release"
         required: true
         default: true
-        type: boolean
-      allow_ephemeral_signing:
-        description: "Allow temporary CI signing key if permanent RELEASE_KEYSTORE_BASE64 secret is not set"
-        required: true
-        default: false
         type: boolean
 
 permissions:
@@ -39,9 +30,9 @@ concurrency:
 
 jobs:
   build-and-release:
-    name: Audit, Test, Build APK & Release
+    name: Test, Build APK & Release
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
 
     steps:
       - name: Checkout repository
@@ -65,37 +56,25 @@ jobs:
         with:
           gradle-version: "9.3.1"
 
-      - name: Determine release version & publish policy
+      - name: Determine release tag
         id: meta
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          EVENT_NAME: ${{ github.event_name }}
           REF_TYPE: ${{ github.ref_type }}
           REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
           INPUT_TAG: ${{ inputs.release_tag }}
           INPUT_PUBLISH: ${{ inputs.publish_release }}
         run: |
-          PUBLISH="false"
-          TAG="v1.0.0"
-
           if [ "$REF_TYPE" = "tag" ]; then
             TAG="$REF_NAME"
             PUBLISH="true"
           elif [ "$EVENT_NAME" = "workflow_dispatch" ]; then
-            TAG="${INPUT_TAG:-v1.0.0}"
+            TAG="$INPUT_TAG"
             PUBLISH="${INPUT_PUBLISH:-true}"
-          elif [ "$EVENT_NAME" = "push" ] && { [ "$REF_NAME" = "main" ] || [ "$REF_NAME" = "master" ]; }; then
-            TAG="v1.0.0"
-            # Automatically publish the first version release (v1.0.0) on initial push to main/master
-            if ! gh release view "v1.0.0" >/dev/null 2>&1; then
-              echo "Initial release v1.0.0 not found — scheduling automatic first GitHub Release."
-              PUBLISH="true"
-            else
-              echo "Release v1.0.0 already exists — building CI APK artifacts only."
-              PUBLISH="false"
-            fi
+          else
+            TAG="ci"
+            PUBLISH="false"
           fi
-
           echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "publish_release=$PUBLISH" >> "$GITHUB_OUTPUT"
 
@@ -104,9 +83,7 @@ jobs:
           OPT_LASTFM_KEY: ${{ secrets.LASTFM_API_KEY }}
           OPT_LASTFM_SECRET: ${{ secrets.LASTFM_SHARED_SECRET }}
         run: |
-          if [ ! -f .env ]; then
-            cp .env.example .env
-          fi
+          cp .env.example .env
           if [ -n "$OPT_LASTFM_KEY" ]; then
             sed -i "s|^LASTFM_API_KEY=.*|LASTFM_API_KEY=${OPT_LASTFM_KEY}|" .env
           fi
@@ -114,147 +91,71 @@ jobs:
             sed -i "s|^LASTFM_SHARED_SECRET=.*|LASTFM_SHARED_SECRET=${OPT_LASTFM_SECRET}|" .env
           fi
 
-      - name: Configure Debug & Release APK Signing
-        id: signing
+      - name: Configure release signing
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           SECRET_STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           SECRET_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-          PUBLISH_RELEASE: ${{ steps.meta.outputs.publish_release }}
-          RELEASE_TAG: ${{ steps.meta.outputs.release_tag }}
-          ALLOW_EPHEMERAL: ${{ inputs.allow_ephemeral_signing }}
         run: |
-          # 1. Materialize debug.keystore from tracked debug.keystore.base64
+          if [ -z "$RELEASE_KEYSTORE_BASE64" ] || [ -z "$SECRET_STORE_PASSWORD" ] || [ -z "$SECRET_KEY_PASSWORD" ]; then
+            echo "::error::Missing signing secrets (RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD). Every release must be signed with the permanent key or Android refuses in-place updates."
+            exit 1
+          fi
+
+          # debugConfig in app/build.gradle.kts points at ${rootDir}/debug.keystore, which is gitignored.
           if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
             tr -d '[:space:]' < debug.keystore.base64 | base64 -d > debug.keystore
           fi
 
-          # debugConfig in app/build.gradle.kts signs with ${rootDir}/debug.keystore, which is gitignored.
-          if [ ! -f debug.keystore ]; then
-            keytool -genkeypair -v \
-              -keystore debug.keystore \
-              -storetype PKCS12 \
-              -alias androiddebugkey \
-              -keyalg RSA \
-              -keysize 2048 \
-              -validity 10000 \
-              -storepass android \
-              -keypass android \
-              -dname "CN=Android Debug, O=Android, C=US"
-          fi
+          # Accept a bare base64 string or the whole pasted secrets file.
+          B64=$(printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]')
+          B64=${B64#*RELEASE_KEYSTORE_BASE64=}
+          B64=${B64%%STORE_PASSWORD=*}
+          B64=${B64%%KEY_PASSWORD=*}
+          B64=$(printf '%s' "$B64" | tr -cd 'A-Za-z0-9+/=')
 
-          # 2. Configure Release keystore
           KEYSTORE_FILE="${RUNNER_TEMP}/nchord-release-upload.jks"
-          if [ -n "$RELEASE_KEYSTORE_BASE64" ] && [ -n "$SECRET_STORE_PASSWORD" ] && [ -n "$SECRET_KEY_PASSWORD" ]; then
-            echo "Using permanent repository RELEASE_KEYSTORE_BASE64 secret for release signing."
-            # Accept a bare base64 string, one with the "RELEASE_KEYSTORE_BASE64=" prefix, or the whole pasted secrets file.
-            KEYSTORE_B64=$(printf '%s' "$RELEASE_KEYSTORE_BASE64" | tr -d '[:space:]')
-            KEYSTORE_B64=${KEYSTORE_B64#*RELEASE_KEYSTORE_BASE64=}
-            KEYSTORE_B64=${KEYSTORE_B64%%STORE_PASSWORD=*}
-            KEYSTORE_B64=${KEYSTORE_B64%%KEY_PASSWORD=*}
-            KEYSTORE_B64=$(printf '%s' "$KEYSTORE_B64" | tr -cd 'A-Za-z0-9+/=')
-            echo "RELEASE_KEYSTORE_BASE64: ${#KEYSTORE_B64} base64 chars after cleanup"
-            if [ "${#KEYSTORE_B64}" -lt 200 ]; then
-              echo "::error::RELEASE_KEYSTORE_BASE64 is too short (${#KEYSTORE_B64} chars). Paste the base64 text of nchord-upload-key.jks (about 5800 chars)."
-              exit 1
-            fi
-            # Decode and validate: tolerate a stray leading/trailing character in the pasted secret.
-            KEYSTORE_OK=0
-            for B64 in "$KEYSTORE_B64" "${KEYSTORE_B64%?}" "${KEYSTORE_B64%??}" "${KEYSTORE_B64%???}" "${KEYSTORE_B64#?}" "${KEYSTORE_B64#??}" "${KEYSTORE_B64#???}"; do
-              [ -z "$B64" ] && continue
-              printf '%s' "$B64" | base64 -d > "$KEYSTORE_FILE" 2>/dev/null || continue
-              if keytool -list -keystore "$KEYSTORE_FILE" -alias upload -storepass "$SECRET_STORE_PASSWORD" >/dev/null 2>&1; then
-                KEYSTORE_OK=1
-                break
-              fi
-            done
-            if [ "$KEYSTORE_OK" != 1 ]; then
-              echo "::error::Could not load the release keystore from RELEASE_KEYSTORE_BASE64 with STORE_PASSWORD. Check the base64 value and that STORE_PASSWORD is the password nchord-upload-key.jks was created with."
-              exit 1
-            fi
-            echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
-            echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
-            echo "signing_mode=PERMANENT_SECRET_KEY" >> "$GITHUB_OUTPUT"
-          else
-            # Guard post-v1.0.0 releases so an accidental missing secret never breaks in-place user updates
-            if [ "$PUBLISH_RELEASE" = "true" ] && [ "$RELEASE_TAG" != "v1.0.0" ] && [ "$ALLOW_EPHEMERAL" != "true" ]; then
-              echo "::error::Refusing to publish upgrade release ${RELEASE_TAG} without permanent signing secrets (RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD). Run scripts/generate-release-keystore.sh and add the 3 GitHub Secrets so users can update in-place without uninstalling!"
-              exit 1
-            fi
-            echo "::warning::Permanent signing secrets (RELEASE_KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD) are not configured. Generating a one-time fallback keystore so build succeeds. Configure a permanent key via scripts/generate-release-keystore.sh so future updates install in-place!"
-            EPHEMERAL_PASS="nchord-release-$(openssl rand -hex 12)"
-            echo "::add-mask::$EPHEMERAL_PASS"
-            keytool -genkeypair \
-              -v \
-              -keystore "$KEYSTORE_FILE" \
-              -storetype PKCS12 \
-              -alias upload \
-              -keyalg RSA \
-              -keysize 4096 \
-              -validity 10000 \
-              -storepass "$EPHEMERAL_PASS" \
-              -keypass "$EPHEMERAL_PASS" \
-              -dname "CN=Nchord, OU=Android Release, O=Nchord, L=London, ST=London, C=GB"
-            echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
-            echo "STORE_PASSWORD=$EPHEMERAL_PASS" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=$EPHEMERAL_PASS" >> "$GITHUB_ENV"
-            echo "signing_mode=EPHEMERAL_FALLBACK_KEY" >> "$GITHUB_OUTPUT"
-          fi
+          printf '%s' "$B64" | base64 -d > "$KEYSTORE_FILE"
+          keytool -list -keystore "$KEYSTORE_FILE" -alias upload -storepass "$SECRET_STORE_PASSWORD" >/dev/null
 
-      - name: Test, Assemble Signed Release & Debug APKs
-        # One Gradle invocation: one configuration pass, one warm daemon, compiled classes shared by tests and both APKs.
-        run: gradle :app:testDebugUnitTest :app:assembleRelease :app:assembleDebug --console=plain
+          echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+          echo "STORE_PASSWORD=$SECRET_STORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=$SECRET_KEY_PASSWORD" >> "$GITHUB_ENV"
 
-      - name: Verify APK v2/v3 Signatures, Stage Assets & Write Checksums
+      - name: Test & assemble signed release APK
+        # One Gradle invocation: one configuration pass, one warm daemon, compiled classes shared by tests and the APK.
+        run: gradle :app:testDebugUnitTest :app:assembleRelease --console=plain
+
+      - name: Verify APK signature, stage asset & write checksum
         env:
           TAG: ${{ steps.meta.outputs.release_tag }}
-          SIGNING_MODE: ${{ steps.signing.outputs.signing_mode }}
         run: |
           mkdir -p dist
           RELEASE_APK=$(find app/build/outputs/apk/release -maxdepth 2 -name "*.apk" | head -n 1)
-          DEBUG_APK=$(find app/build/outputs/apk/debug -maxdepth 2 -name "*.apk" | head -n 1)
-
           if [ -z "$RELEASE_APK" ] || [ ! -f "$RELEASE_APK" ]; then
-            echo "Error: Signed Release APK was not generated!"
+            echo "::error::Signed release APK was not generated."
             exit 1
           fi
-          if [ -z "$DEBUG_APK" ] || [ ! -f "$DEBUG_APK" ]; then
-            echo "Error: Debug APK was not generated!"
-            exit 1
-          fi
-
           cp "$RELEASE_APK" "dist/Nchord-${TAG}-release.apk"
-          cp "$DEBUG_APK" "dist/Nchord-${TAG}-debug.apk"
 
           APKSIGNER_BIN=$(find "${ANDROID_HOME}/build-tools" -name apksigner | sort -V | tail -n 1)
           CERT_INFO="$("$APKSIGNER_BIN" verify --verbose --print-certs "dist/Nchord-${TAG}-release.apk")"
           echo "$CERT_INFO"
 
-          (
-            cd dist
-            sha256sum "Nchord-${TAG}-release.apk" "Nchord-${TAG}-debug.apk" > SHA256SUMS.txt
-            cat SHA256SUMS.txt
-          )
+          (cd dist && sha256sum "Nchord-${TAG}-release.apk" > SHA256SUMS.txt && cat SHA256SUMS.txt)
 
-          CERT_SHA256=$(echo "$CERT_INFO" | grep "Signer #1 certificate SHA-256 digest:" | awk '{print $NF}' || true)
           {
-            echo "## Nchord APK Build & Signing Summary (${TAG})"
-            echo "- **Signing Mode:** \`${SIGNING_MODE}\`"
-            echo "- **Release Certificate SHA-256:** \`${CERT_SHA256}\`"
-            echo "- **SHA-256 File Checksums:**"
+            echo "## Nchord APK build (${TAG})"
+            echo "- **Release certificate SHA-256:** \`$(echo "$CERT_INFO" | grep "Signer #1 certificate SHA-256 digest:" | awk '{print $NF}')\`"
             echo '```text'
             cat dist/SHA256SUMS.txt
             echo '```'
-            if [ "$SIGNING_MODE" != "PERMANENT_SECRET_KEY" ]; then
-              echo "> **Action Recommended:** Run \`bash scripts/generate-release-keystore.sh\` (or \`scripts/generate-release-keystore.ps1\` on Windows) and save \`RELEASE_KEYSTORE_BASE64\`, \`STORE_PASSWORD\`, and \`KEY_PASSWORD\` in **Settings → Secrets and variables → Actions** so all future updates share one permanent certificate."
-            fi
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload APK Build Artifacts
+      - name: Upload APK build artifact
         uses: actions/upload-artifact@v6
         with:
-          name: Nchord-${{ steps.meta.outputs.release_tag }}-apks
+          name: Nchord-${{ steps.meta.outputs.release_tag }}-apk
           path: |
             dist/Nchord-*.apk
             dist/SHA256SUMS.txt
@@ -268,34 +169,15 @@ jobs:
           TAG: ${{ steps.meta.outputs.release_tag }}
           TARGET_SHA: ${{ github.sha }}
         run: |
-          if [ "$TAG" = "v1.0.0" ]; then
-            TITLE="Nchord v1.0.0 — First Release"
-          else
-            TITLE="Nchord ${TAG}"
-          fi
-
-          NOTES_ARGS=()
-          if [ -f RELEASE_NOTES.md ] && [ "$TAG" = "v1.0.0" ]; then
-            NOTES_ARGS=(--notes-file RELEASE_NOTES.md)
-          else
-            NOTES_ARGS=(--generate-notes)
-          fi
-
           if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Updating existing GitHub Release $TAG with fresh APK assets..."
-            gh release upload "$TAG" \
-              "dist/Nchord-${TAG}-release.apk" \
-              "dist/Nchord-${TAG}-debug.apk" \
-              "dist/SHA256SUMS.txt" \
-              --clobber
+            echo "Updating existing release $TAG..."
+            gh release upload "$TAG" "dist/Nchord-${TAG}-release.apk" "dist/SHA256SUMS.txt" --clobber
           else
-            echo "Creating GitHub Release $TAG..."
             gh release create "$TAG" \
               "dist/Nchord-${TAG}-release.apk" \
-              "dist/Nchord-${TAG}-debug.apk" \
               "dist/SHA256SUMS.txt" \
               --target "$TARGET_SHA" \
-              --title "$TITLE" \
-              "${NOTES_ARGS[@]}" \
+              --title "Nchord ${TAG}" \
+              --generate-notes \
               --latest
           fi
