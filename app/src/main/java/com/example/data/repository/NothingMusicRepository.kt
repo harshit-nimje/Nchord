@@ -1301,6 +1301,12 @@ class NothingMusicRepository(
             }
 
             val ranked = candidates.sortedByDescending { scoreCandidate(it) }
+            // Real word timings first. LRCLIB rarely has them, KuGou often does.
+            val wordTimed = fetchKugouWordLyrics(primaryArtist, cleanTitle, durationSec.toDouble())
+            if (wordTimed.size >= 3) {
+                lyricsCache.put(cacheKey, wordTimed)
+                return@withContext wordTimed
+            }
             for (cand in ranked) {
                 val rawSynced = cand.syncedLyrics
                 // Timings from a different-length cut drift badly; show plain text instead.
@@ -1337,6 +1343,33 @@ class NothingMusicRepository(
             Log.w("NothingMusicRepo", "Lyrics lookup failed", e)
             emptyList()
         }
+    }
+
+    private fun fetchKugouWordLyrics(artist: String, title: String, durationSec: Double): List<LyricLine> {
+        if (title.isBlank() || durationSec <= 25) return emptyList()
+        fun get(url: String): JSONObject? = httpClient.newCall(Request.Builder().url(url).build()).execute().use {
+            if (it.isSuccessful) JSONObject(it.body?.string().orEmpty()) else null
+        }
+        return runCatching {
+            val query = URLEncoder.encode("$artist - $title", "UTF-8")
+            val found = get(
+                "https://krcs.kugou.com/search?ver=1&man=yes&client=mobi&keyword=$query&duration=${(durationSec * 1000).toLong()}"
+            )?.optJSONArray("candidates") ?: return@runCatching emptyList()
+            // Same title and same length, or the timings belong to a different cut.
+            val wanted = title.lowercase().filter { it.isLetterOrDigit() }
+            val match = (0 until found.length()).map { found.getJSONObject(it) }.firstOrNull {
+                kotlin.math.abs(it.optLong("duration") / 1000.0 - durationSec) <= 3.0 &&
+                    it.optString("song").lowercase().filter { c -> c.isLetterOrDigit() }.contains(wanted)
+            } ?: return@runCatching emptyList()
+            val content = get(
+                "https://lyrics.kugou.com/download?ver=1&client=pc&fmt=krc&charset=utf8" +
+                    "&id=${match.optString("id")}&accesskey=${match.optString("accesskey")}"
+            )?.optString("content").orEmpty()
+            if (content.isBlank()) return@runCatching emptyList()
+            com.example.domain.Krc.parse(
+                com.example.domain.Krc.decode(android.util.Base64.decode(content, android.util.Base64.DEFAULT))
+            )
+        }.getOrDefault(emptyList())
     }
 
     private fun fetchLyricsOvhPlain(artist: String, title: String): String? {
@@ -1380,6 +1413,15 @@ class NothingMusicRepository(
                 .trim()
             if (lyricText.isEmpty()) continue
 
+            val wordParts = Regex("""<(\d{1,3}):(\d{2})(?:[\.:](\d{1,3}))?>([^<]*)""")
+                .findAll(trimmed.substring(textStart)).mapNotNull { m ->
+                    val word = m.groupValues[4].trim()
+                    val frac = m.groupValues[3].padEnd(3, '0').toLong()
+                    val at = m.groupValues[1].toLong() * 60_000L + m.groupValues[2].toLong() * 1_000L + frac
+                    if (word.isEmpty()) null
+                    else com.example.data.model.LyricWord(word, (at - headerOffsetMs).coerceAtLeast(0L))
+                }.toList()
+
             for (match in matches) {
                 val minutes = match.groupValues[1].toLongOrNull() ?: 0L
                 val seconds = match.groupValues[2].toLongOrNull() ?: 0L
@@ -1396,7 +1438,8 @@ class NothingMusicRepository(
                     LyricLine(
                         timestampMs = adjustedTs,
                         text = lyricText,
-                        isSynced = true
+                        isSynced = true,
+                        words = if (matches.size == 1) wordParts else emptyList()
                     )
                 )
             }

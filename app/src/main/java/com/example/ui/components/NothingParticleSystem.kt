@@ -68,7 +68,7 @@ fun NothingParticleMatrixBackdrop(
     Canvas(modifier = modifier.fillMaxSize()) {
         val now = songMs
         val gap = 22f * density
-        val band = 26f * density
+        val band = 30f * density
         val centreX = size.width / 2f
         val centreY = if (artCenterYPx.isNaN()) size.height * 0.4f else artCenterYPx
         val cutoff = if (staticCutoffYPx < Float.MAX_VALUE / 2f) staticCutoffYPx else size.height * 0.68f
@@ -106,9 +106,9 @@ fun NothingParticleMatrixBackdrop(
                 }
                 drawCircle(
                     color = accentColor,
-                    radius = (1.1f + swell * (0.3f + loud * 0.7f) * fade + ripple * 1.2f * fade) * density,
+                    radius = (1.4f + swell * (0.5f + loud * 1.1f) * fade + ripple * 2.4f * fade) * density,
                     center = Offset(x, y),
-                    alpha = alpha * (0.07f + swell * (0.04f + loud * 0.1f) * fade + ripple * 0.28f * fade)
+                    alpha = alpha * (0.11f + swell * (0.08f + loud * 0.18f) * fade + ripple * 0.5f * fade)
                 )
                 x += gap
             }

@@ -131,6 +131,7 @@ import coil.request.ImageRequest
 import coil.size.Precision
 import com.example.R
 import com.example.data.model.LyricLine
+import com.example.data.model.LyricWord
 import com.example.data.model.RepeatModeState
 import com.example.data.model.TrackItem
 import com.example.player.AudioEngineState
@@ -1730,22 +1731,6 @@ private fun SyncedLyricsStage(
         }
     }
 
-    val intraLineProgress = remember(lyrics, activeIdx, effectivePosMs, isTimeSynced) {
-        if (!isTimeSynced || activeIdx < 0) {
-            1f
-        } else {
-            val currentLine = lyrics.getOrNull(activeIdx)
-            if (currentLine == null) {
-                1f
-            } else {
-                val startMs = currentLine.timestampMs
-                val nextStartMs = lyrics.getOrNull(activeIdx + 1)?.timestampMs ?: (startMs + 3_800L)
-                val vocalSpanMs = ((nextStartMs - startMs) * 0.88f).toLong().coerceIn(420L, 6_500L)
-                ((effectivePosMs - startMs).toFloat() / vocalSpanMs.toFloat()).coerceIn(0f, 1f)
-            }
-        }
-    }
-
     LaunchedEffect(activeIdx, isTimeSynced) {
         if (isTimeSynced && activeIdx in lyrics.indices) {
             val viewportHeight = listState.layoutInfo.viewportSize.height
@@ -1922,66 +1907,28 @@ private fun SyncedLyricsStage(
                             .padding(vertical = 6.dp, horizontal = 8.dp)
                     ) {
                         if (isCurrent) {
-                            val wordWindows = remember(line.text) {
-                                val split = line.text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-                                val weights = split.map { (it.length + 2).toFloat() }
-                                val totalW = weights.sum().coerceAtLeast(1f)
-                                var cursor = 0f
-                                split.mapIndexed { wIdx, w ->
-                                    val span = weights[wIdx] / totalW
-                                    val start = cursor
-                                    val end = (cursor + span).coerceAtMost(1f)
-                                    cursor = end
-                                    Triple(w, start, end)
-                                }
-                            }
-
                             val liveBoldAnnotated = buildAnnotatedString {
-                                wordWindows.forEachIndexed { wIdx, (word, startF, endF) ->
-                                    val span = (endF - startF).coerceAtLeast(0.02f)
-                                    val rawWordFrac = ((intraLineProgress - startF) / span).coerceIn(0f, 1f)
-                                    val eased = rawWordFrac * rawWordFrac * (3f - 2f * rawWordFrac)
-
-                                    val dynamicWeight = when {
-                                        eased >= 0.90f -> FontWeight.Black
-                                        eased >= 0.72f -> FontWeight.ExtraBold
-                                        eased >= 0.52f -> FontWeight.Bold
-                                        eased >= 0.32f -> FontWeight.SemiBold
-                                        eased >= 0.14f -> FontWeight.Medium
-                                        eased > 0.02f -> FontWeight.Normal
-                                        else -> FontWeight.Light
-                                    }
-
-                                    val wordColor = lerp(
-                                        baseOnBg.copy(alpha = 0.34f),
-                                        baseOnBg,
-                                        eased
-                                    )
-                                    val activePulse = if (rawWordFrac in 0.05f..0.98f) {
-                                        0.58f
-                                    } else if (rawWordFrac >= 0.98f) {
-                                        0.30f
-                                    } else {
-                                        0f
-                                    }
-
+                                // No real word timings: light the whole line, don't guess.
+                                val words = line.words.ifEmpty { listOf(LyricWord(line.text, line.timestampMs)) }
+                                words.forEachIndexed { wIdx, word ->
+                                    // effectivePosMs already runs 150 ms ahead; fade in over 100 ms.
+                                    val lit = if (line.words.isEmpty()) 1f else
+                                        ((effectivePosMs - word.startMs) / 100f).coerceIn(0f, 1f)
                                     withStyle(
                                         SpanStyle(
                                             fontFamily = LyricsFontFamily,
-                                            fontWeight = dynamicWeight,
-                                            color = wordColor,
-                                            shadow = if (activePulse > 0f) {
-                                                Shadow(
-                                                    color = glowColor.copy(alpha = activePulse * eased),
-                                                    offset = Offset.Zero,
-                                                    blurRadius = 22f
-                                                )
-                                            } else null
+                                            fontWeight = FontWeight.Bold,
+                                            color = lerp(baseOnBg.copy(alpha = 0.34f), baseOnBg, lit),
+                                            shadow = if (lit > 0f) Shadow(
+                                                color = glowColor.copy(alpha = 0.5f * lit),
+                                                offset = Offset.Zero,
+                                                blurRadius = 22f
+                                            ) else null
                                         )
                                     ) {
-                                        append(word)
+                                        append(word.text)
                                     }
-                                    if (wIdx < wordWindows.lastIndex) append(" ")
+                                    if (wIdx < words.lastIndex) append(" ")
                                 }
                             }
 

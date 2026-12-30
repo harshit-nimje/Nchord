@@ -231,8 +231,13 @@ data class CollectionPageState(
 data class LyricLine(
     val timestampMs: Long,
     val text: String,
-    val isSynced: Boolean = true
+    val isSynced: Boolean = true,
+    /** Real per-word start times from the lyrics source; empty when it has none. */
+    val words: List<LyricWord> = emptyList()
 )
+
+@Immutable
+data class LyricWord(val text: String, val startMs: Long)
 
 @Immutable
 data class SpotifyProfileState(
