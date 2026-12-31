@@ -2485,6 +2485,7 @@ class NothingChordViewModel(
     }
 
     fun tasteStats() = model.stats()
+    fun matchScore(t: TrackItem) = model.match(t, hour(), userTasteProfile.value)
 
     class TasteMeter(val value: Float, val delta: Float, val swipes: Int)
     private val _taste = MutableStateFlow(TasteMeter(0.5f, 0f, 0))

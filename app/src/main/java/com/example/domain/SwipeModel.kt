@@ -2,6 +2,8 @@ package com.example.domain
 
 import com.example.data.model.TrackItem
 import kotlin.math.exp
+import kotlin.math.ln
+import kotlin.math.roundToInt
 import kotlin.math.pow
 import kotlin.math.sqrt
 
@@ -23,10 +25,25 @@ class SwipeModel {
         return listOf("a:$a", "h${hour / 6}:$a", "d:${t.durationMs / 60_000}") + traits[t.id].orEmpty()
     }
 
+    private fun logit(t: TrackItem, hour: Int): Double =
+        keys(t, hour).sumOf { ((long[it] ?: 0f) + (phase[it] ?: 0f)).toDouble() }
+
+    private fun sigmoid(z: Double) = (1.0 / (1.0 + exp(-z))).toFloat()
+
     @Synchronized
-    fun probability(t: TrackItem, hour: Int): Float {
-        val z = keys(t, hour).sumOf { ((long[it] ?: 0f) + (phase[it] ?: 0f)).toDouble() }
-        return (1.0 / (1.0 + exp(-z))).toFloat()
+    fun probability(t: TrackItem, hour: Int): Float = sigmoid(logit(t, hour))
+
+    /** [known] is false when nothing has been heard or swiped from this artist yet. */
+    data class Match(val percent: Int, val known: Boolean)
+
+    /** Swipe learning plus what the library says about the artist. Never claims 0 or 100. */
+    @Synchronized
+    fun match(t: TrackItem, hour: Int, profile: UserTasteProfile): Match {
+        val artist = t.artist.split(",", "&", " feat.", " ft.").first().trim()
+        val w = profile.artistWeights[TasteAndSearchRankingEngine.normalizeText(artist)] ?: 0f
+        val library = if (w > 0f) (0.6 * ln(1.0 + w)).coerceAtMost(2.4) else (0.5 * w).coerceAtLeast(-1.5)
+        val percent = (sigmoid(logit(t, hour) + library) * 100).roundToInt().coerceIn(1, 99)
+        return Match(percent, w != 0f || (count[keys(t, hour)[0]] ?: 0) > 0)
     }
 
     /** UCB-style: unsure artists get tested; bonus shrinks as evidence grows. */

@@ -1313,6 +1313,8 @@ private fun AnimatedTabContent(
                 onShuffle = viewModel::shuffleDeck,
                 onLeave = viewModel::leaveSwipe,
                 stats = viewModel::tasteStats,
+                match = viewModel::matchScore,
+                profile = viewModel.userTasteProfile.collectAsStateWithLifecycle().value,
                 taste = viewModel.taste.collectAsStateWithLifecycle().value,
                 modifier = Modifier.fillMaxSize()
             )

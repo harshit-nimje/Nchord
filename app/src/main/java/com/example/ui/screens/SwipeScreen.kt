@@ -31,7 +31,9 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalHapticFeedback
+import com.example.data.model.TrackItem
 import com.example.domain.SwipeModel
+import com.example.domain.UserTasteProfile
 import coil.compose.AsyncImage
 import com.example.data.remote.PreviewCard
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -64,6 +66,8 @@ fun SwipeScreen(
     onLeave: () -> Unit,
     stats: () -> SwipeModel.Stats,
     taste: com.example.ui.NothingChordViewModel.TasteMeter,
+    match: (TrackItem) -> SwipeModel.Match,
+    profile: UserTasteProfile,
     modifier: Modifier = Modifier
 ) {
     var showStats by remember { mutableStateOf(false) }
@@ -95,7 +99,9 @@ fun SwipeScreen(
                 if (top == null) TextButton(onClick = onLoad, modifier = Modifier.align(Alignment.Center)) { Dot("LOADING · TAP TO RETRY", 14, Color.Gray) }
                 deck.take(3).withIndex().reversed().forEach { (depth, card) ->
                     key(card.track.id) {
-                        SwipeCard(card, depth, pull, onSwipe, onToggle, playback)
+                        // Rescored after every swipe or library change.
+                        val score = remember(taste.swipes, profile) { match(card.track) }
+                        SwipeCard(card, score, depth, pull, onSwipe, onToggle, playback)
                     }
                 }
             }
@@ -119,6 +125,7 @@ private fun TasteReadout(t: com.example.ui.NothingChordViewModel.TasteMeter) {
 @Composable
 private fun SwipeCard(
     card: PreviewCard,
+    score: SwipeModel.Match,
     depth: Int,
     pull: MutableFloatState,
     onSwipe: (PreviewCard, Boolean?) -> Unit,
@@ -217,10 +224,7 @@ private fun SwipeCard(
             for (i in 0 until (size.width / step).toInt()) for (j in 0 until (size.height / step).toInt())
                 drawCircle(Color.White.copy(alpha = 0.22f * (1f - j * step / size.height)), 1.3.dp.toPx(), Offset((i + 0.5f) * step, (j + 0.5f) * step))
         }
-        fun stamp(amount: Float) = Modifier.graphicsLayer { alpha = amount.coerceIn(0f, 1f) }
-        Dot("LIKE", 44, Red, Modifier.align(Alignment.TopStart).padding(28.dp).then(stamp(offset.value.x / (width * 0.3f))))
-        Dot("NOPE", 44, modifier = Modifier.align(Alignment.TopEnd).padding(28.dp).then(stamp(-offset.value.x / (width * 0.3f))))
-        Dot("MID", 44, modifier = Modifier.align(Alignment.Center).then(stamp(-offset.value.y / (height * 0.2f) - abs(offset.value.x) / width)))
+        MatchBadge(score, Modifier.align(Alignment.TopStart).padding(16.dp))
         Column(Modifier.align(Alignment.BottomStart).padding(24.dp)) {
             Box(Modifier.size(8.dp).background(Red, RoundedCornerShape(50)))
             Spacer(Modifier.height(10.dp))
@@ -234,6 +238,76 @@ private fun SwipeCard(
                     Box(Modifier.fillMaxWidth(now.first).fillMaxHeight().background(Red))
                 }
             }
+        }
+        VerdictOverlay { verdictFor(offset.value, width, height) }
+    }
+}
+
+@Composable
+private fun MatchBadge(m: SwipeModel.Match, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(20.dp)
+    // Opaque plate: readable on any cover.
+    Column(
+        modifier.background(Color.Black.copy(alpha = 0.86f), shape).border(1.dp, Color(0x40FFFFFF), shape)
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        Row(verticalAlignment = Alignment.Top) {
+            Dot("${m.percent}", 48)
+            Dot("%", 20, Red, Modifier.padding(start = 2.dp, top = 8.dp))
+        }
+        Dot(if (m.known) "TASTE MATCH" else "NEW ARTIST", 11, Color.LightGray)
+        Spacer(Modifier.height(8.dp))
+        Canvas(Modifier.size(width = 98.dp, height = 8.dp)) {
+            val r = 3.dp.toPx()
+            val lit = (m.percent + 5) / 10
+            for (i in 0 until 10) drawCircle(if (i < lit) Red else Color(0x40FFFFFF), r, Offset(r + i * 10.2f.dp.toPx(), r))
+        }
+    }
+}
+
+private enum class Verdict(val label: String, val tint: Color, val ink: Color, val glyph: List<String>) {
+    LIKE("LIKE", Red, Color.White, listOf(
+        ".##...##.", "####.####", "#########", "#########", ".#######.", "..#####..", "...###...", "....#....")),
+    NOPE("NOPE", Color(0xFFF5F5F7), Color.Black, listOf(
+        "##.....##", "###...###", ".###.###.", "..#####..", "...###...", "..#####..", ".###.###.", "###...###", "##.....##")),
+    MID("MID", Color(0xFFFFC700), Color.Black, listOf(
+        "....#....", "...###...", "..#####..", ".##.#.##.", "##..#..##", "....#....", "....#....", "....#....", "....#...."))
+}
+
+/** The verdict a drag is heading for, and how far along it is (1 = releasing commits). */
+private fun verdictFor(o: Offset, width: Float, height: Float): Pair<Verdict, Float> {
+    val x = abs(o.x) / (width * 0.4f)
+    val y = -o.y / (height * 0.25f)
+    // Same side-vs-up rule as the release, so the overlay never promises a different verdict.
+    val side = x > 1f && abs(o.x) > -o.y
+    val up = !side && (y > 1f || y > x)
+    return if (up) Verdict.MID to y else (if (o.x > 0f) Verdict.LIKE else Verdict.NOPE) to x
+}
+
+@Composable
+private fun BoxScope.VerdictOverlay(read: () -> Pair<Verdict, Float>) {
+    val verdict by remember { derivedStateOf { read().first } }
+    val armed by remember { derivedStateOf { read().second >= 1f } }
+    val pop by animateFloatAsState(if (armed) 1.12f else 1f, spring(dampingRatio = 0.45f, stiffness = 500f), label = "pop")
+    Box(Modifier.matchParentSize().graphicsLayer { alpha = (read().second * 1.4f).coerceIn(0f, 1f) }) {
+        // Dim the art, then wash it with the verdict colour.
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)))
+        Box(Modifier.fillMaxSize().background(verdict.tint.copy(alpha = 0.28f)))
+        Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+            Canvas(Modifier.size(144.dp).graphicsLayer { scaleX = pop; scaleY = pop }) {
+                drawCircle(verdict.tint)
+                val cell = size.width / 15f
+                val rows = verdict.glyph
+                val left = (size.width - rows[0].length * cell) / 2
+                val top = (size.height - rows.size * cell) / 2
+                rows.forEachIndexed { j, row ->
+                    row.forEachIndexed { i, c ->
+                        if (c == '#') drawCircle(verdict.ink, cell * 0.42f, Offset(left + (i + 0.5f) * cell, top + (j + 0.5f) * cell))
+                    }
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+            Dot(verdict.label, 40, modifier = Modifier.background(Color.Black, RoundedCornerShape(50)).padding(horizontal = 24.dp, vertical = 6.dp))
         }
     }
 }
