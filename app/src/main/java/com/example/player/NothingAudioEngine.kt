@@ -395,6 +395,7 @@ class NothingAudioEngine(private val context: Context) {
         }
 
         loadNotificationArtworkAsync(track, myToken)
+        AudioDsp.currentTrackId = track.id
 
         val routeName = queryHardwareOutputRoute(bitPerfectUsb)
         val telemetry = StreamQualityTelemetry(
@@ -422,7 +423,14 @@ class NothingAudioEngine(private val context: Context) {
 
         try {
             val exo = ExoPlayer.Builder(context.applicationContext)
-                .setRenderersFactory(AudioDspRenderersFactory(context.applicationContext, AudioDsp.equalizer))
+                .setRenderersFactory(
+                    AudioDspRenderersFactory(
+                        context.applicationContext,
+                        AudioDsp.equalizer,
+                        AudioDsp.spatial,
+                        AudioDsp.loudness,
+                    )
+                )
                 .setAudioAttributes(media3AudioAttributes, false)
                 .setHandleAudioBecomingNoisy(false)
                 .build()

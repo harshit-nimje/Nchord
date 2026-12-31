@@ -1629,6 +1629,8 @@ class NothingMusicRepository(
     suspend fun setBitPerfectUsbDac(enabled: Boolean) = prefsStore.setBitPerfectUsbDac(enabled)
     suspend fun setPlaybackSpeed(speed: Float) = prefsStore.setPlaybackSpeed(speed)
     suspend fun setOledDarkMode(enabled: Boolean) = prefsStore.setOledDarkMode(enabled)
+    suspend fun setSpatialEnabled(enabled: Boolean) = prefsStore.setSpatialEnabled(enabled)
+    suspend fun setLoudnessEnabled(enabled: Boolean) = prefsStore.setLoudnessEnabled(enabled)
     suspend fun setEqEnabled(enabled: Boolean) = prefsStore.setEqEnabled(enabled)
     suspend fun setEqBands(bandsDb: List<Float>) = prefsStore.setEqBands(bandsDb)
     suspend fun setGlyphReactive(enabled: Boolean) = prefsStore.setGlyphReactive(enabled)

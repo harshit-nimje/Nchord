@@ -765,6 +765,8 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
                             onSelectPlayerTheme = { viewModel.setPlayerTheme(it) },
                             onToggleKaraokeSing = { viewModel.setKaraokeSingEnabled(it) },
                             onToggleEndlessFlow = { viewModel.setEndlessFlowEnabled(it) },
+                            onToggleSpatial = { viewModel.setSpatialEnabled(it) },
+                            onToggleLoudness = { viewModel.setLoudnessEnabled(it) },
                             onChangeAutomixCrossfade = { viewModel.setAutomixCrossfadeDuration(it) },
                             onToggleHaptics = { viewModel.setTactileHaptics(it) },
                             onReopenOnboarding = { viewModel.reopenOnboardingGuide() },

@@ -124,6 +124,8 @@ fun SourcesAndGlyphScreen(
     onSelectPlayerTheme: (com.example.data.model.PlayerThemeMode) -> Unit = {},
     onToggleKaraokeSing: (Boolean) -> Unit = {},
     onToggleEndlessFlow: (Boolean) -> Unit = {},
+    onToggleSpatial: (Boolean) -> Unit = {},
+    onToggleLoudness: (Boolean) -> Unit = {},
     onChangeAutomixCrossfade: (Int) -> Unit = {},
     onToggleHaptics: (Boolean) -> Unit,
     onReopenOnboarding: () -> Unit,
@@ -1001,6 +1003,22 @@ fun SourcesAndGlyphScreen(
                         }
                     }
                 }
+
+                CleanPreferenceRow(
+                    title = "Spatial audio",
+                    subtitle = "Widens the stereo image with a short cross-feed — a sound effect, not Dolby Atmos",
+                    checked = settings.spatialEnabled,
+                    onCheckedChange = onToggleSpatial,
+                    tag = "switch_spatial"
+                )
+
+                CleanPreferenceRow(
+                    title = "Loudness normalisation",
+                    subtitle = "Levels each track to the same loudness once it has been analysed",
+                    checked = settings.loudnessEnabled,
+                    onCheckedChange = onToggleLoudness,
+                    tag = "switch_loudness"
+                )
 
                 CleanPreferenceRow(
                     title = "Sing-along lyrics",

@@ -41,6 +41,8 @@ class NothingPreferencesStore(private val context: Context) {
         val PLAYER_THEME = stringPreferencesKey("player_theme_mode")
         val KARAOKE_SING_ENABLED = booleanPreferencesKey("karaoke_sing_enabled")
         val ENDLESS_FLOW_ENABLED = booleanPreferencesKey("endless_flow_enabled")
+        val SPATIAL_ENABLED = booleanPreferencesKey("spatial_enabled")
+        val LOUDNESS_ENABLED = booleanPreferencesKey("loudness_enabled")
         val EQ_ENABLED = booleanPreferencesKey("eq_enabled")
         val EQ_BANDS = stringPreferencesKey("eq_bands_csv")
         val UNPLAYABLE_TRACK_IDS = stringPreferencesKey("unplayable_track_ids_csv")
@@ -100,7 +102,9 @@ class NothingPreferencesStore(private val context: Context) {
             displayRefreshPolicy = DisplayRefreshPolicy.fromId(prefs[Keys.DISPLAY_REFRESH_POLICY]),
             playerTheme = com.example.data.model.PlayerThemeMode.fromId(prefs[Keys.PLAYER_THEME]),
             karaokeSingEnabled = prefs[Keys.KARAOKE_SING_ENABLED] ?: false,
-            endlessFlowEnabled = prefs[Keys.ENDLESS_FLOW_ENABLED] ?: false
+            endlessFlowEnabled = prefs[Keys.ENDLESS_FLOW_ENABLED] ?: false,
+            spatialEnabled = prefs[Keys.SPATIAL_ENABLED] ?: false,
+            loudnessEnabled = prefs[Keys.LOUDNESS_ENABLED] ?: false
         )
     }
 
@@ -209,6 +213,14 @@ class NothingPreferencesStore(private val context: Context) {
 
     suspend fun setEndlessFlowEnabled(enabled: Boolean) {
         context.nothingDataStore.edit { it[Keys.ENDLESS_FLOW_ENABLED] = enabled }
+    }
+
+    suspend fun setSpatialEnabled(enabled: Boolean) {
+        context.nothingDataStore.edit { it[Keys.SPATIAL_ENABLED] = enabled }
+    }
+
+    suspend fun setLoudnessEnabled(enabled: Boolean) {
+        context.nothingDataStore.edit { it[Keys.LOUDNESS_ENABLED] = enabled }
     }
 
     suspend fun setEqEnabled(enabled: Boolean) {
