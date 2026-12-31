@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.NdotFontFamily
 import java.util.Calendar
 
 /** Home header: greeting and one-tap mixes. */
@@ -42,7 +43,11 @@ fun NothingHomeHero(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(greeting, style = MaterialTheme.typography.headlineSmall, color = ink)
+            Text(
+                text = greeting,
+                style = MaterialTheme.typography.headlineSmall.copy(fontFamily = NdotFontFamily),
+                color = ink
+            )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (canShuffle) HeroChip("SHUFFLE", filled = true, onShuffle)

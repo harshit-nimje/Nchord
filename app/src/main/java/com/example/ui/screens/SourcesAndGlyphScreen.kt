@@ -957,7 +957,7 @@ fun SourcesAndGlyphScreen(
 
                 StudioSectionTitle(
                     title = "PLAYER DECK THEME",
-                    subtitle = "Switch between Apple-Music Aura Glow, Retro Classipod, or Nothing Matrix"
+                    subtitle = "Switch between Aura Glow and the Nothing Matrix player"
                 )
 
                 Column(
