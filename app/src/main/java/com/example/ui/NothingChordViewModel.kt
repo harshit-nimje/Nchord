@@ -34,6 +34,7 @@ import com.example.domain.InsightsUiSlice
 import com.example.domain.buildHomeTiles
 import com.example.domain.buildInsightsSnapshot
 import kotlinx.coroutines.Dispatchers
+import com.example.audio.AudioDsp
 import com.example.data.local.HomeSnapshot
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.flowOn
@@ -286,6 +287,14 @@ class NothingChordViewModel(
     private val _isInitialPrefsLoaded = MutableStateFlow(false)
     val isInitialPrefsLoaded: StateFlow<Boolean> = _isInitialPrefsLoaded.asStateFlow()
 
+    private val _eqEnabled = MutableStateFlow(false)
+    val eqEnabled: StateFlow<Boolean> = _eqEnabled.asStateFlow()
+
+    private val _eqBands = MutableStateFlow(List(7) { 0f })
+    val eqBands: StateFlow<List<Float>> = _eqBands.asStateFlow()
+
+    private var eqPersistJob: Job? = null
+
     private var searchDebounceJob: Job? = null
     private var playTrackJob: Job? = null
     private var retryJob: Job? = null
@@ -316,6 +325,14 @@ class NothingChordViewModel(
             val initialSettings = repository.glyphSettingsFlow.first()
             audioEngine.setPlaybackSpeed(initialSettings.playbackSpeed)
             _isInitialPrefsLoaded.value = true
+        }
+        viewModelScope.launch {
+            combine(repository.eqEnabledFlow, repository.eqBandsFlow) { enabled, bands -> enabled to bands }
+                .collect { (enabled, bands) ->
+                    _eqEnabled.value = enabled
+                    _eqBands.value = bands
+                    AudioDsp.applyEq(enabled, bands)
+                }
         }
         observePreparedDurationForLyricsSync()
         observeTasteProfileEvolution()
@@ -2430,6 +2447,35 @@ class NothingChordViewModel(
         triggerHaptic()
         emitFeedback(if (enabled) "Endless FLOW Station On" else "FLOW Off")
         viewModelScope.launch { repository.setEndlessFlowEnabled(enabled) }
+    }
+
+    fun setEqEnabled(enabled: Boolean) {
+        triggerHaptic()
+        _eqEnabled.value = enabled
+        AudioDsp.applyEq(enabled, _eqBands.value)
+        viewModelScope.launch { repository.setEqEnabled(enabled) }
+    }
+
+    /** Applies straight away (the processor glides); the store is written after the drag pauses. */
+    fun setEqBand(index: Int, gainDb: Float) {
+        val current = _eqBands.value
+        if (index !in current.indices) return
+        val next = current.toMutableList().also { it[index] = gainDb.coerceIn(-12f, 12f) }
+        _eqBands.value = next
+        AudioDsp.applyEq(_eqEnabled.value, next)
+        eqPersistJob?.cancel()
+        eqPersistJob = viewModelScope.launch {
+            delay(350L)
+            repository.setEqBands(next)
+        }
+    }
+
+    fun resetEq() {
+        triggerHaptic()
+        val flat = List(7) { 0f }
+        _eqBands.value = flat
+        AudioDsp.applyEq(_eqEnabled.value, flat)
+        viewModelScope.launch { repository.setEqBands(flat) }
     }
 
     fun setAutomixCrossfadeDuration(sec: Int) {

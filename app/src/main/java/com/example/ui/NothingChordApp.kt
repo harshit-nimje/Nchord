@@ -99,6 +99,7 @@ import com.example.data.model.TrackItem
 import com.example.data.model.UserPlaylist
 import com.example.player.AudioEngineState
 import com.example.ui.components.AddToPlaylistSheet
+import com.example.ui.components.EqualizerSheet
 import com.example.ui.components.FrostedGlassCapsule
 import com.example.ui.components.LocalGlassBackdrop
 import com.example.ui.components.LocalInsideBackdropRecording
@@ -185,9 +186,12 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
     val scrobblerState by viewModel.scrobblerState.collectAsStateWithLifecycle()
     val insightsSnapshot by viewModel.insightsSnapshot.collectAsStateWithLifecycle()
     val glyphSettings by viewModel.glyphSettings.collectAsStateWithLifecycle()
+    val eqEnabled by viewModel.eqEnabled.collectAsStateWithLifecycle()
+    val eqBands by viewModel.eqBands.collectAsStateWithLifecycle()
     val isInitialPrefsLoaded by viewModel.isInitialPrefsLoaded.collectAsStateWithLifecycle()
 
     var editingPlaylistIdFromSheet by remember { mutableStateOf<String?>(null) }
+    var showEqSheet by remember { mutableStateOf(false) }
     var playerDismissedBySwipe by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.isFullPlayerOpen) {
@@ -297,6 +301,18 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
     val editingPlaylist = editingPlaylistIdFromSheet?.let { targetId ->
         userPlaylists.firstOrNull { it.id == targetId }
     }
+    if (showEqSheet) {
+        EqualizerSheet(
+            enabled = eqEnabled,
+            bands = eqBands,
+            onToggle = { viewModel.setEqEnabled(it) },
+            onBandChange = { index, gainDb -> viewModel.setEqBand(index, gainDb) },
+            onReset = { viewModel.resetEq() },
+            onOpenSystemEq = openSystemEqualizer,
+            onDismiss = { showEqSheet = false },
+        )
+    }
+
     if (editingPlaylist != null) {
         PlaylistEditorDialog(
             isEditMode = true,
@@ -474,7 +490,7 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
                     onPickLocalAudio = {
                         runCatching { audioPickerLauncher.launch(arrayOf("audio/*")) }
                     },
-                    onOpenSystemEqualizer = openSystemEqualizer,
+                    onOpenSystemEqualizer = { showEqSheet = true },
                     modifier = Modifier.weight(1f).fillMaxHeight()
                 )
             }
@@ -577,7 +593,7 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
                                 onPickLocalAudio = {
                                     runCatching { audioPickerLauncher.launch(arrayOf("audio/*")) }
                                 },
-                                onOpenSystemEqualizer = openSystemEqualizer,
+                                onOpenSystemEqualizer = { showEqSheet = true },
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -711,7 +727,7 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
                             },
                             onRemoteAction = { viewModel.triggerSpotifyRemoteAction(it) },
                             onSelectAudioQuality = { viewModel.setAudioQualityTier(it) },
-                            onOpenSystemEqualizer = openSystemEqualizer,
+                            onOpenSystemEqualizer = { showEqSheet = true },
                             onImportPlaylistUrl = { viewModel.importPlaylistFromUrl(it) },
                             onToggleYtmEngine = { viewModel.setYtmEngineEnabled(it) },
                             onUpdatePipedInstance = { viewModel.updatePipedInstance(it) },
