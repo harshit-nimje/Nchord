@@ -1,0 +1,20 @@
+NChord is licensed under the GNU General Public License v3.0. See LICENSE.
+
+NChord's audio engine is derived from Auris (https://github.com/OreoMuncher45/Auris),
+GPL-3.0, a community fork of BitChord (https://github.com/TeamBitChord/BitChord), GPL-3.0.
+The Nothing UI, library, lyrics, glyph and settings code in this repository is NChord's own.
+
+Ported from Auris v3.3 (package rewritten to com.example.audio, imports adjusted)
+------------------------------------------------------------------------------
+  app/src/main/java/com/example/audio/AudioBlock.kt          <- playback/audio/AudioBlock.kt
+  app/src/main/java/com/example/audio/PcmEncoding.kt         <- playback/audio/PcmEncoding.kt
+  app/src/main/java/com/example/audio/PcmBoundary.kt         <- playback/audio/PcmBoundary.kt
+  app/src/main/java/com/example/audio/FloatAudioProcessor.kt <- playback/audio/FloatAudioProcessor.kt (interface only)
+  app/src/main/java/com/example/audio/EqualizerCurve.kt      <- shared/playback/EqualizerCurve.kt
+  app/src/main/java/com/example/audio/EqualizerProcessor.kt  <- playback/EqualizerProcessor.kt
+
+  app/src/main/java/com/example/player/NothingAudioEngine.kt
+      rewritten from android.media.MediaPlayer to Media3 ExoPlayer, with the
+      equaliser wired in through AudioDspRenderersFactory.
+
+Third-party libraries remain under their own licences (Media3 is Apache-2.0).
