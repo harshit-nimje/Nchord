@@ -1,3 +1,8 @@
+NChord (https://github.com/harshit-nimje/Nchord) is a modified version of Auris
+(https://github.com/OreoMuncher45/Auris, tag v3.3), itself a fork of BitChord
+(https://github.com/kushagrasinghx/BitChord). Modifications (C) 2026 Harshit Nimje,
+licensed GPL-3.0. Notices below are inherited from upstream.
+
 BitChord is licensed under the GNU General Public License v3.0. See LICENSE.
 
 This file records third-party code that is vendored into BitChord's source
