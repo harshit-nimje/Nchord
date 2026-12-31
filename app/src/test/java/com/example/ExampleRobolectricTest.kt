@@ -829,17 +829,17 @@ class ExampleRobolectricTest {
             rawV3.version = 3
             rawV3.close()
 
-            // 2. Open with Room v4 + MIGRATION_3_4 (NO global destructive fallback!)
+            // 2. Open with Room v5 + MIGRATION_3_4 + MIGRATION_4_5 (NO global destructive fallback!)
             val migratedDb = Room.databaseBuilder(
                 context,
                 NothingChordDatabase::class.java,
                 dbFile.name
-            ).addMigrations(NothingChordDatabase.MIGRATION_3_4)
+            ).addMigrations(NothingChordDatabase.MIGRATION_3_4, NothingChordDatabase.MIGRATION_4_5)
                 .allowMainThreadQueries()
                 .build()
 
             val preservedSaved = runBlocking { migratedDb.musicDao().observeSavedTracks().first() }
-            assertEquals("Expected v3 saved track to survive non-destructive v4 migration", 1, preservedSaved.size)
+            assertEquals("Expected v3 saved track to survive non-destructive v3->v5 migration", 1, preservedSaved.size)
             assertEquals("Something About Us", preservedSaved.first().title)
             migratedDb.close()
         } finally {

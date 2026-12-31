@@ -46,10 +46,12 @@ jobs:
           distribution: "temurin"
           java-version: "21"
 
-      - name: Set up Android SDK (platform 36 + build-tools 36)
-        uses: android-actions/setup-android@v4
-        with:
-          packages: "platform-tools platforms;android-36 build-tools;36.0.0"
+      # ubuntu-latest already ships the Android SDK; only install what is actually missing.
+      - name: Ensure Android platform 36 and build-tools 36
+        run: |
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          [ -d "$SDK/platforms/android-36" ] || yes | sdkmanager "platforms;android-36" > /dev/null
+          [ -d "$SDK/build-tools/36.0.0" ] || yes | sdkmanager "build-tools;36.0.0" > /dev/null
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v5
@@ -187,16 +189,6 @@ jobs:
             cat dist/SHA256SUMS.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: Upload APK build artifact
-        uses: actions/upload-artifact@v6
-        with:
-          name: Nchord-${{ steps.meta.outputs.release_tag }}-apk
-          path: |
-            dist/Nchord-*.apk
-            dist/SHA256SUMS.txt
-          if-no-files-found: error
-          retention-days: 90
 
       - name: Publish GitHub Release (${{ steps.meta.outputs.release_tag }})
         if: steps.meta.outputs.publish_release == 'true'
