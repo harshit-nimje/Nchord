@@ -24,6 +24,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MediaSource
 import com.example.audio.AudioDsp
+import com.example.audio.AudioDspRenderersFactory
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
@@ -141,6 +142,13 @@ class NothingAudioEngine(private val context: Context) {
             }
         }
         .build()
+
+    /** The same music/media attributes, in Media3's own type. */
+    private val media3AudioAttributes: androidx.media3.common.AudioAttributes =
+        androidx.media3.common.AudioAttributes.Builder()
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .setUsage(C.USAGE_MEDIA)
+            .build()
 
     private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         engineScope.launch {
@@ -1028,5 +1036,35 @@ class NothingAudioEngine(private val context: Context) {
         }
         engineScope.cancel()
         cleanupScope.cancel()
+    }
+
+    /**
+     * One MediaItem per track. http(s) goes through a data source carrying the request's own
+     * headers (the stream hosts check the User-Agent); local paths and content:// stay on the
+     * default data source.
+     */
+    private fun buildMediaSource(
+        context: Context,
+        resolvedUrl: String,
+        requestHeaders: Map<String, String>,
+    ): MediaSource {
+        val uri: Uri = when {
+            resolvedUrl.startsWith("/") -> Uri.fromFile(File(resolvedUrl))
+            resolvedUrl.startsWith("file://") -> Uri.parse(resolvedUrl)
+            else -> resolvedUrl.toUri()
+        }
+        val item = MediaItem.Builder().setUri(uri).build()
+        return when (uri.scheme?.lowercase()) {
+            "http", "https" -> {
+                val headers = requestHeaders.ifEmpty {
+                    mapOf(
+                        "User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36"
+                    )
+                }
+                DefaultMediaSourceFactory(DefaultHttpDataSource.Factory().setDefaultRequestProperties(headers))
+                    .createMediaSource(item)
+            }
+            else -> DefaultMediaSourceFactory(context).createMediaSource(item)
+        }
     }
 }
