@@ -14,6 +14,7 @@ enum class NothingTab(val route: String) {
     HOME("route_home"),
     SEARCH("route_search"),
     LIBRARY("route_library"),
+    SWIPE("route_swipe"),
     SOURCES("route_sources")
 }
 

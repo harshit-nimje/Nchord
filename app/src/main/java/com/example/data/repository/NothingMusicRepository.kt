@@ -1536,6 +1536,8 @@ class NothingMusicRepository(
         nowSaved
     }
 
+    suspend fun setListened(trackId: String, ms: Long) { musicDao.setListenedMs(trackId, ms) }
+
     suspend fun recordScrobbleAndSync(track: TrackItem, isOfflinePlay: Boolean = false) = withContext(Dispatchers.IO) {
         // 1. Record play in Nchord's local database (whether streamed or played from in-app offline vault)
         musicDao.insertScrobble(

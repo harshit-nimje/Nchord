@@ -1,0 +1,230 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalHapticFeedback
+import com.example.domain.SwipeModel
+import coil.compose.AsyncImage
+import com.example.data.model.TrackItem
+import com.example.ui.theme.GeistFontFamily
+import com.example.ui.theme.NdotFontFamily
+import kotlin.math.abs
+import kotlinx.coroutines.launch
+
+private val Red = Color(0xFFD71921)
+
+@Composable
+private fun Dot(text: String, size: Int = 14, color: Color = Color.White, modifier: Modifier = Modifier) =
+    Text(text, modifier, color = color, fontFamily = NdotFontFamily, fontSize = size.sp)
+
+@Composable
+fun SwipeScreen(
+    deck: List<TrackItem>,
+    onLoad: () -> Unit,
+    onPlay: (TrackItem) -> Unit,
+    onSwipe: (TrackItem, Boolean?) -> Unit,
+    onLeave: () -> Unit,
+    stats: () -> SwipeModel.Stats,
+    modifier: Modifier = Modifier
+) {
+    var showStats by remember { mutableStateOf(false) }
+    var command by remember { mutableStateOf<Pair<String, Boolean?>?>(null) }
+    val pull = remember { mutableFloatStateOf(0f) }
+    val top = deck.firstOrNull()
+    LaunchedEffect(Unit) { onLoad() }
+    LaunchedEffect(top?.id, showStats) {
+        pull.floatValue = 0f
+        if (!showStats) top?.let(onPlay)
+    }
+    DisposableEffect(Unit) { onDispose(onLeave) }
+    Column(modifier.background(Color.Black).statusBarsPadding().padding(20.dp).padding(bottom = 110.dp)) {
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Dot(if (showStats) "STATS" else "SWIPE", 34)
+            TextButton(onClick = { showStats = !showStats; if (showStats) onLeave() }) {
+                Dot(if (showStats) "DECK" else "STATS", color = Color.Gray)
+            }
+        }
+        Crossfade(showStats, Modifier.weight(1f), label = "page") { statsPage ->
+            if (statsPage) StatsPage(remember { stats() })
+            else Box(Modifier.fillMaxSize().padding(vertical = 20.dp)) {
+                if (top == null) TextButton(onClick = onLoad, modifier = Modifier.align(Alignment.Center)) { Dot("LOAD CARDS") }
+                deck.take(3).withIndex().reversed().forEach { (depth, track) ->
+                    key(track.id) {
+                        SwipeCard(track, depth, pull, command?.takeIf { it.first == track.id }, onSwipe)
+                    }
+                }
+            }
+        }
+        if (!showStats && top != null) Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
+            listOf("✕" to false, "–" to null, "♥" to true).forEach { (glyph, liked) ->
+                Box(
+                    Modifier.size(68.dp).clip(RoundedCornerShape(50)).background(if (liked == true) Red else Color(0xFF111111))
+                        .border(1.dp, Color(0xFF333333), RoundedCornerShape(50))
+                        .clickable { command = top.id to liked },
+                    Alignment.Center
+                ) { Dot(glyph, 26) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SwipeCard(
+    track: TrackItem,
+    depth: Int,
+    pull: MutableFloatState,
+    command: Pair<String, Boolean?>?,
+    onSwipe: (TrackItem, Boolean?) -> Unit
+) {
+    val offset = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
+    val enter = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val shape = RoundedCornerShape(32.dp)
+    var width by remember { mutableFloatStateOf(1000f) }
+    var height by remember { mutableFloatStateOf(1600f) }
+    var spin by remember { mutableFloatStateOf(1f) }
+    // Cards behind rise as the top card is pulled away.
+    val level by animateFloatAsState(
+        if (depth == 0) 0f else depth - pull.floatValue, spring(dampingRatio = 0.7f, stiffness = 300f), label = "level"
+    )
+    LaunchedEffect(Unit) { enter.animateTo(1f, spring(dampingRatio = 0.65f, stiffness = 120f)) }
+
+    suspend fun fly(liked: Boolean?, velocity: Offset) {
+        val target = when (liked) {
+            true -> Offset(width * 1.6f, offset.value.y)
+            false -> Offset(-width * 1.6f, offset.value.y)
+            null -> Offset(offset.value.x, -height * 1.4f)
+        }
+        offset.animateTo(target, spring(stiffness = 180f, visibilityThreshold = Offset(8f, 8f)), velocity)
+        onSwipe(track, liked)
+    }
+    LaunchedEffect(command) { if (command != null && depth == 0) fly(command.second, Offset.Zero) }
+
+    val drag = if (depth != 0) Modifier else Modifier.pointerInput(track.id) {
+        width = size.width.toFloat()
+        height = size.height.toFloat()
+        var pos = Offset.Zero
+        var armed = false
+        val tracker = VelocityTracker()
+        detectDragGestures(
+            onDragStart = {
+                pos = offset.value
+                tracker.resetTracking()
+                // Grab low and the card tilts the other way, like paper.
+                spin = if (it.y > height / 2) -1f else 1f
+            },
+            onDragCancel = { scope.launch { offset.animateTo(Offset.Zero, spring()) }; pull.floatValue = 0f },
+            onDragEnd = {
+                val v = tracker.calculateVelocity()
+                // Project the fling a little forward so a quick flick counts.
+                val x = pos.x + v.x * 0.15f
+                val y = pos.y + v.y * 0.15f
+                val side = abs(x) > width * 0.4f && abs(x) > -y
+                val up = !side && y < -height * 0.25f
+                scope.launch {
+                    if (side || up) fly(if (up) null else x > 0f, Offset(v.x, v.y))
+                    else {
+                        pull.floatValue = 0f
+                        offset.animateTo(Offset.Zero, spring(dampingRatio = 0.55f, stiffness = 260f), Offset(v.x, v.y))
+                    }
+                }
+            }
+        ) { change, delta ->
+            change.consume()
+            pos += delta
+            tracker.addPosition(change.uptimeMillis, pos)
+            val p = (maxOf(abs(pos.x) / (width * 0.4f), -pos.y / (height * 0.25f))).coerceIn(0f, 1f)
+            pull.floatValue = p
+            if ((p >= 1f) != armed) {
+                armed = p >= 1f
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+            }
+            scope.launch { offset.snapTo(pos) }
+        }
+    }
+    Box(
+        Modifier.fillMaxSize().then(drag).graphicsLayer {
+            translationX = offset.value.x
+            translationY = offset.value.y + level * 18.dp.toPx() + (1f - enter.value) * 120.dp.toPx()
+            rotationZ = offset.value.x / width * 14f * spin
+            rotationY = offset.value.x / width * 8f
+            cameraDistance = 14f * density
+            val scale = 1f - level * 0.06f
+            scaleX = scale
+            scaleY = scale
+            alpha = enter.value.coerceIn(0f, 1f)
+        }.shadow(24.dp, shape).clip(shape).background(Color(0xFF0D0D0D)).border(1.dp, Color(0x33FFFFFF), shape)
+    ) {
+        AsyncImage(track.artworkUrl.replace("100x100", "600x600"), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black)))
+        Canvas(Modifier.fillMaxWidth().height(90.dp)) {
+            val step = 12.dp.toPx()
+            for (i in 0 until (size.width / step).toInt()) for (j in 0 until (size.height / step).toInt())
+                drawCircle(Color.White.copy(alpha = 0.22f * (1f - j * step / size.height)), 1.3.dp.toPx(), Offset((i + 0.5f) * step, (j + 0.5f) * step))
+        }
+        fun stamp(amount: Float) = Modifier.graphicsLayer { alpha = amount.coerceIn(0f, 1f) }
+        Dot("LIKE", 44, Red, Modifier.align(Alignment.TopStart).padding(28.dp).then(stamp(offset.value.x / (width * 0.3f))))
+        Dot("NOPE", 44, modifier = Modifier.align(Alignment.TopEnd).padding(28.dp).then(stamp(-offset.value.x / (width * 0.3f))))
+        Dot("MID", 44, modifier = Modifier.align(Alignment.Center).then(stamp(-offset.value.y / (height * 0.2f) - abs(offset.value.x) / width)))
+        Column(Modifier.align(Alignment.BottomStart).padding(24.dp)) {
+            Box(Modifier.size(8.dp).background(Red, RoundedCornerShape(50)))
+            Spacer(Modifier.height(10.dp))
+            Text(track.title, color = Color.White, fontFamily = GeistFontFamily, fontSize = 28.sp, lineHeight = 32.sp, maxLines = 2)
+            Text(track.artist, color = Color.LightGray, fontFamily = GeistFontFamily, fontSize = 16.sp, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun StatsPage(s: SwipeModel.Stats) {
+    val grow = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { grow.animateTo(1f, spring(dampingRatio = 0.8f, stiffness = 60f)) }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 16.dp), Arrangement.spacedBy(14.dp)) {
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+            listOf("LIKED" to s.likes, "MID" to s.mids, "NOPE" to s.hates).forEach { (label, n) ->
+                Column { Dot("${(n * grow.value).toInt()}", 44); Dot(label, 12, Color.Gray) }
+            }
+        }
+        listOf("ALL TIME" to s.allTime, "CURRENT PHASE" to s.phaseNow).forEach { (title, rows) ->
+            Dot(title, 16, Red)
+            if (rows.isEmpty()) Dot("NO DATA YET", 12, Color.Gray)
+            val max = rows.maxOfOrNull { it.second } ?: 1f
+            rows.forEach { (name, value) ->
+                Text(name, color = Color.White, fontFamily = GeistFontFamily, maxLines = 1)
+                Box(Modifier.fillMaxWidth((value / max * grow.value).coerceIn(0.02f, 1f)).height(4.dp).background(Color.White))
+            }
+        }
+        Dot("PEAK HOURS", 16, Red)
+        Dot(s.peakHours, 24)
+    }
+}

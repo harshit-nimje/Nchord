@@ -195,7 +195,7 @@ object TasteAndSearchRankingEngine {
         val sortedScrobbles = scrobbles.sortedByDescending { it.playedAt }
         sortedScrobbles.take(6).forEach { recentIds.add(it.trackId) }
 
-        sortedScrobbles.forEach { scrobble ->
+        sortedScrobbles.filter { listenWeight(it.listenedMs, it.durationMs) >= 0.5f }.forEach { scrobble ->
             playCounts[scrobble.trackId] = (playCounts[scrobble.trackId] ?: 0) + 1
         }
 
@@ -206,10 +206,11 @@ object TasteAndSearchRankingEngine {
             val repeatCount = playCounts[scrobble.trackId] ?: 1
             val loyaltyBoost = 1f + (ln(repeatCount.toFloat() + 1f) * 0.42f).coerceAtMost(1.35f)
             val rankFreshness = if (idx < 12) 1.22f else 1.0f
-            val w = 2.6f * timeDecay * loyaltyBoost * rankFreshness
+            val listen = listenWeight(scrobble.listenedMs, scrobble.durationMs)
+            val w = 2.6f * timeDecay * loyaltyBoost * rankFreshness * listen
             addArtistSignal(scrobble.artist, w)
             addTokenSignals(scrobble.title, scrobble.album, w * 0.28f)
-            addDurationSample(scrobble.durationMs, timeDecay)
+            if (listen > 0f) addDurationSample(scrobble.durationMs, timeDecay * listen)
         }
 
         // 4. User Playlists metadata tokens
@@ -245,6 +246,7 @@ object TasteAndSearchRankingEngine {
         sortedScrobbles.forEach { rememberDisplayName(it.artist) }
 
         val rankedNormArtists = artistScores.entries
+            .filter { it.value > 0f }
             .sortedByDescending { it.value }
             .map { it.key }
 
@@ -329,15 +331,28 @@ object TasteAndSearchRankingEngine {
      * Balances artist loyalty with novelty (rewarding fresh deep cuts by loved artists while gently
      * cooling down the exact track IDs just played in the last few minutes).
      */
+    /** Share of the song heard, as a signal: early exit counts against, 80%+ is a full play. */
+    fun listenWeight(listenedMs: Long, durationMs: Long): Float {
+        if (listenedMs < 0 || durationMs <= 0) return 1f
+        val f = listenedMs.toFloat() / durationMs
+        return when {
+            f < 0.2f -> -0.5f
+            f >= 0.8f -> 1f
+            else -> f
+        }
+    }
+
     fun scoreTrackForTaste(
         track: TrackItem,
         profile: UserTasteProfile,
         unplayableIds: Set<String> = emptySet()
     ): Float {
         if (!track.isPlayable || track.id in unplayableIds) return -100f
-        if (profile.totalSignalEvents == 0) return 10f
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        val learned = (SwipeModel.shared.probability(track, hour) - 0.5f) * 40f
+        if (profile.totalSignalEvents == 0) return 10f + learned
 
-        var score = 10f
+        var score = 10f + learned
         val primaryNorm = normalizeText(track.artist.substringBefore(",").substringBefore(" feat.").trim())
         val directArtistWeight = profile.artistWeights[primaryNorm] ?: 0f
 

@@ -49,6 +49,8 @@ data class ScrobbleEntity(
     val artistId: String? = null,
     val spotifyTrackId: String? = null,
     val isOfflinePlay: Boolean = false,
+    /** Audible time; -1 = unknown (rows from before v5). */
+    @androidx.room.ColumnInfo(defaultValue = "-1") val listenedMs: Long = -1,
     val syncedToScrobbler: Boolean = false,
     val playedAt: Long = System.currentTimeMillis()
 )

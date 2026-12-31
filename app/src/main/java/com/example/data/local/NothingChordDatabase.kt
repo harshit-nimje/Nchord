@@ -46,11 +46,14 @@ interface MusicDao {
     @Query("SELECT COUNT(*) FROM scrobble_history WHERE syncedToScrobbler = 0")
     fun observePendingScrobbleCount(): Flow<Int>
 
-    @Query("SELECT COALESCE(SUM(durationMs), 0) FROM scrobble_history")
+    @Query("SELECT COALESCE(SUM(CASE WHEN listenedMs < 0 THEN durationMs ELSE listenedMs END), 0) FROM scrobble_history")
     fun observeTotalStreamedMs(): Flow<Long>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertScrobble(scrobble: ScrobbleEntity): Long
+
+    @Query("UPDATE scrobble_history SET listenedMs = :ms WHERE scrobbleId = (SELECT MAX(scrobbleId) FROM scrobble_history WHERE trackId = :trackId)")
+    suspend fun setListenedMs(trackId: String, ms: Long)
 
     @Query("SELECT * FROM scrobble_history WHERE syncedToScrobbler = 0 ORDER BY playedAt ASC LIMIT :limit")
     suspend fun getUnsyncedScrobbles(limit: Int = 40): List<ScrobbleEntity>
@@ -172,7 +175,7 @@ interface MusicDao {
         PinnedLibraryItemEntity::class,
         RecentCollectionEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class NothingChordDatabase : RoomDatabase() {
@@ -214,13 +217,19 @@ abstract class NothingChordDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE scrobble_history ADD COLUMN listenedMs INTEGER NOT NULL DEFAULT -1")
+            }
+        }
+
         fun getInstance(context: Context): NothingChordDatabase {
             return INSTANCE ?: synchronized(this) {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     NothingChordDatabase::class.java,
                     "nothing_chord_vault.db"
-                ).addMigrations(MIGRATION_3_4)
+                ).addMigrations(MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigrationFrom(dropAllTables = true, 1, 2)
                     .build()
                     .also { INSTANCE = it }

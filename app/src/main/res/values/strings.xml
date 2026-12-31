@@ -79,4 +79,5 @@
     <string name="cd_shuffle">Shuffle</string>
     <string name="cd_repeat">Repeat</string>
     <string name="cd_hero_banner">Nchord visual</string>
+    <string name="header_swipe">Swipe</string>
 </resources>

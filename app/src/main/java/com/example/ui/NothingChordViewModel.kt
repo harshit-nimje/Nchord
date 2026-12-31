@@ -310,6 +310,7 @@ class NothingChordViewModel(
     private var lastLyricsDurationMs: Long = 0L
 
     init {
+        com.example.data.local.SwipeStore.attach(appContext)
         audioEngine.onTrackEnded = { handleTrackCompleted() }
         audioEngine.onSkipPrevious = { skipPrevious() }
         audioEngine.onSkipNext = { skipNext() }
@@ -1956,8 +1957,10 @@ class NothingChordViewModel(
         track: TrackItem,
         contextQueue: List<TrackItem> = listOf(track),
         silentFeedback: Boolean = false,
-        startIndex: Int? = null
+        startIndex: Int? = null,
+        preview: Boolean = false
     ) {
+        previewId = track.id.takeIf { preview }
         triggerConfirmHaptic()
         playTrackJob?.cancel()
         retryJob?.cancel()
@@ -2071,6 +2074,13 @@ class NothingChordViewModel(
                 bitPerfectUsb = currentSettings.bitPerfectUsbDac,
                 allowRetryCallback = true
             )
+
+            if (preview) {
+                kotlinx.coroutines.withTimeoutOrNull(2_500L) { lyricsJob.join() }
+                previewHookMs = hookMs(_uiState.value.lyrics, enrichedTrack.durationMs)
+                audioEngine.seekTo(previewHookMs)
+                return@launch
+            }
 
             // Record recent playlist/collection tile when playing inside a collection page
             _uiState.value.activeCollectionPage?.let { activePage ->
@@ -2300,6 +2310,11 @@ class NothingChordViewModel(
 
     private fun handleTrackCompleted() {
         val state = _uiState.value
+        if (previewId != null) {
+            audioEngine.seekTo(previewHookMs)
+            audioEngine.togglePlayPause()
+            return
+        }
         if (state.sleepTimerRemainingMinutes == -1) {
             _uiState.update { it.copy(sleepTimerRemainingMinutes = null) }
             emitFeedback("Sleep timer ended playback")
@@ -2375,8 +2390,100 @@ class NothingChordViewModel(
         )
     }
 
+    // ---- Swipe deck ----
+    private var previewId: String? = null
+    private var previewHookMs = 0L
+    private var deckJob: Job? = null
+    private val _deck = MutableStateFlow<List<TrackItem>>(emptyList())
+    val deck: StateFlow<List<TrackItem>> = _deck
+    private val model = com.example.domain.SwipeModel.shared
+    private fun hour() = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+
+    /** Counts audible time, not position, so seeking ahead earns nothing. */
+    private suspend fun trackListening() {
+        var track: TrackItem? = null
+        var preview = false
+        var heard = 0L
+        var last = 0L
+        var dur = 0L
+        suspend fun flush() {
+            val t = track ?: return
+            if (preview || dur <= 0L || com.example.data.remote.PlaybackSources.spotifyOnly) return
+            // Instant skips are stored but too noisy to train on.
+            if (heard < 2_000L) return repository.setListened(t.id, heard)
+            val w = com.example.domain.TasteAndSearchRankingEngine.listenWeight(heard, dur)
+            model.learn(t, w > 0f && heard >= dur / 2, 0.5f * kotlin.math.abs(w), hour())
+            repository.setListened(t.id, heard.coerceAtMost(dur))
+        }
+        audioEngine.state.collect { s ->
+            val t = s.currentTrack
+            val pos = s.currentPositionMs
+            // A restart near the end is a replay: a new play.
+            val replay = t?.id == track?.id && pos < 3_000L && dur > 0L && last > dur * 0.8
+            if (t?.id != track?.id || replay) {
+                flush()
+                track = t
+                preview = t?.id == previewId
+                heard = 0L
+                dur = 0L
+            } else if (s.isPlaying && pos - last in 1L..2_500L) {
+                heard += pos - last
+            }
+            last = pos
+            if (s.durationMs > 0L) dur = s.durationMs
+        }
+    }
+
+    fun tasteStats() = model.stats()
+
+    fun pausePreview() {
+        if (previewId != null && audioEngine.state.value.isPlaying) audioEngine.togglePlayPause()
+    }
+
+    init { viewModelScope.launch { trackListening() } }
+
+    /** First repeated synced lyric line is usually the chorus; else 30% in. */
+    private fun hookMs(lyrics: List<com.example.data.model.LyricLine>, durationMs: Long): Long {
+        val chorus = lyrics.filter { it.isSynced && it.text.trim().length > 8 }
+            .groupBy { it.text.trim().lowercase() }.values
+            .filter { it.size > 1 }
+            .minOfOrNull { it.first().timestampMs }
+        return chorus?.takeIf { it < durationMs * 0.7 } ?: (durationMs * 0.3).toLong()
+    }
+
+    fun loadDeck() {
+        if (_deck.value.size > 4 || deckJob?.isActive == true) return
+        deckJob = viewModelScope.launch {
+            val explore = listOf("indie", "hip hop", "electronic", "rock", "r&b", "pop", "bollywood", "jazz")
+            val seeds = userTasteProfile.value.topAffinityArtists.shuffled().take(3) + explore.shuffled().take(2)
+            val have = _deck.value.map { it.id }.toSet()
+            val fresh = seeds.flatMap { repository.searchStreamingCatalog(it, limit = 8).getOrDefault(emptyList()) }
+                .distinctBy { it.id }
+                .filter { it.isPlayable && it.id !in model.seen && it.id !in have }
+                .sortedByDescending { model.deckScore(it, hour()) }
+                .take(12)
+            _deck.value = _deck.value + fresh
+        }
+    }
+
+    fun playCard(track: TrackItem) {
+        playTrackFromContext(track, listOf(track), silentFeedback = true, preview = true)
+        viewModelScope.launch { _deck.value.drop(1).take(2).forEach { repository.prewarmTrackStream(it) } }
+    }
+
+    /** liked = null means mid: seen, no weight change. */
+    fun swipe(track: TrackItem, liked: Boolean?) {
+        triggerHaptic()
+        if (liked != null) model.learn(track, liked, 1f, hour())
+        model.tally(liked)
+        model.markSeen(track.id)
+        _deck.value = _deck.value.filterNot { it.id == track.id }
+        loadDeck()
+    }
+
     fun toggleSaveTrack(track: TrackItem) {
         triggerConfirmHaptic()
+        if (track.id !in savedTrackIds.value) model.learn(track, true, 0.8f, hour())
         viewModelScope.launch {
             val nowSaved = repository.toggleSaveTrack(track)
             val syncSuffix = if (_uiState.value.spotifyProfile.isConnected) " & Spotify" else ""

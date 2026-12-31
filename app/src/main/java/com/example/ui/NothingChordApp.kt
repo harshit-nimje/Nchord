@@ -48,6 +48,8 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Style
+import androidx.compose.material.icons.outlined.Style
 import androidx.compose.material.icons.outlined.GraphicEq
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.LibraryMusic
@@ -158,6 +160,14 @@ private val DOCK_ITEMS = listOf(
         Icons.Outlined.LibraryMusic,
         "Library",
         "nav_tab_library"
+    ),
+    DockItemSpec(
+        NothingTab.SWIPE,
+        R.string.header_swipe,
+        Icons.Filled.Style,
+        Icons.Outlined.Style,
+        "Swipe",
+        "nav_tab_swipe"
     ),
     DockItemSpec(
         NothingTab.SOURCES,
@@ -1279,6 +1289,16 @@ private fun AnimatedTabContent(
                 onToggleSave = { viewModel.toggleSaveTrack(it) },
                 onSwipeAddToQueue = { viewModel.addTrackToQueueEnd(it) },
                 onLongClickTrack = { viewModel.openTrackOptions(it) },
+                modifier = Modifier.fillMaxSize()
+            )
+
+            NothingTab.SWIPE -> com.example.ui.screens.SwipeScreen(
+                deck = viewModel.deck.collectAsStateWithLifecycle().value,
+                onLoad = viewModel::loadDeck,
+                onPlay = viewModel::playCard,
+                onSwipe = viewModel::swipe,
+                onLeave = viewModel::pausePreview,
+                stats = viewModel::tasteStats,
                 modifier = Modifier.fillMaxSize()
             )
 
