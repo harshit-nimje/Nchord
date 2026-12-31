@@ -5,6 +5,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,6 +25,10 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -32,7 +37,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -43,16 +47,24 @@ import com.example.data.remote.PreviewCard
 import com.example.domain.SwipeModel
 import com.example.domain.UserTasteProfile
 import com.example.ui.theme.GeistFontFamily
+import com.example.ui.theme.NdotFontFamily
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.sin
 
 private val Red = Color(0xFFD71921)
 private val Amber = Color(0xFFFFC700)
 private val Surface = Color(0xFF141416)
-private val Stroke = Color(0x24FFFFFF)
+private val Edge = Color(0x24FFFFFF)
 private val Muted = Color(0xFFBDBDBD)
 
+/** Dot-matrix display text: the taste value, the Stats word and the swipe verdict. */
+@Composable
+private fun Dot(text: String, size: Int, color: Color = Color.White, modifier: Modifier = Modifier) =
+    Text(text, modifier, color = color, fontFamily = NdotFontFamily, fontSize = size.sp, fontWeight = FontWeight.Bold)
+
+/** Ordinary text: every descriptive line stays in the body face for readability. */
 @Composable
 private fun Body(text: String, size: Int, color: Color = Color.White, weight: FontWeight = FontWeight.Normal, modifier: Modifier = Modifier) =
     Text(text, modifier, color = color, fontFamily = GeistFontFamily, fontSize = size.sp, fontWeight = weight, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -78,8 +90,6 @@ fun SwipeScreen(
 ) {
     var showStats by remember { mutableStateOf(false) }
     val pull = remember { mutableFloatStateOf(0f) }
-    // A bottom button asks the top card to fly off, along the same path as a gesture.
-    var command by remember { mutableStateOf<Pair<String, Boolean?>?>(null) }
     val top = deck.firstOrNull()
     LaunchedEffect(Unit) { onEnter() }
     LaunchedEffect(deck.take(3).map { it.track.id }, showStats) {
@@ -93,7 +103,7 @@ fun SwipeScreen(
             .padding(horizontal = 18.dp).padding(top = 12.dp, bottom = 92.dp)
     ) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            if (showStats) Body("Stats", 24, weight = FontWeight.SemiBold) else TasteReadout(taste)
+            if (showStats) Dot("Stats", 30) else TasteReadout(taste)
             PillButton(if (showStats) "Deck" else "Stats") {
                 showStats = !showStats
                 if (showStats) onPause()
@@ -112,16 +122,12 @@ fun SwipeScreen(
                         key(card.track.id) {
                             // Rescored after every swipe or library change.
                             val score = remember(taste.swipes, profile) { match(card.track) }
-                            SwipeCard(card, score, depth, pull, command, { command = null }, onSwipe, onToggle, playback)
+                            SwipeCard(card, score, depth, pull, onSwipe, onToggle, playback)
                         }
                     }
                 }
                 Spacer(Modifier.height(16.dp))
-                ActionBar(
-                    onUndo = onUndo,
-                    onShuffle = onShuffle,
-                    onVerdict = { liked -> top?.let { command = it.track.id to liked } }
-                )
+                BottomBar(onUndo = onUndo, onShuffle = onShuffle)
             }
         }
     }
@@ -132,53 +138,103 @@ private fun TasteReadout(t: com.example.ui.NothingChordViewModel.TasteMeter) {
     val shown by animateFloatAsState(t.value, spring(stiffness = 120f), label = "taste")
     val step = (t.delta * 100).let { kotlin.math.round(it).toInt() }
     Column {
+        Body("Taste confidence · ${t.swipes} swipes", 12, Color.Gray)
         Row(verticalAlignment = Alignment.Bottom) {
-            Body("${(shown * 100).toInt()}% taste match", 22, weight = FontWeight.SemiBold)
+            Dot("${(shown * 100).toInt()}%", 36)
             if (step != 0) Body(
                 if (step > 0) " ▲$step" else " ▼${-step}", 13,
                 if (step > 0) Color.White else Red, FontWeight.SemiBold,
-                Modifier.padding(bottom = 3.dp)
+                Modifier.padding(start = 6.dp, bottom = 4.dp)
             )
         }
-        Body("${t.swipes} swipes", 13, Color.Gray)
     }
 }
 
 @Composable
 private fun PillButton(label: String, onClick: () -> Unit) {
-    Body(
-        label, 14, weight = FontWeight.Medium,
+    Dot(
+        label, 13,
         modifier = Modifier.clip(RoundedCornerShape(50)).background(Surface)
-            .border(1.dp, Stroke, RoundedCornerShape(50))
+            .border(1.dp, Edge, RoundedCornerShape(50))
             .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 9.dp)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
     )
 }
 
 @Composable
-private fun ActionBar(onUndo: () -> Unit, onShuffle: () -> Unit, onVerdict: (Boolean?) -> Unit) {
+private fun BottomBar(onUndo: () -> Unit, onShuffle: () -> Unit) {
     Row(
         Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally),
+        horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        RoundButton("↶", Muted, 46.dp, onUndo)
-        RoundButton("✕", Color.White, 54.dp) { onVerdict(false) }
-        RoundButton("↓", Amber, 54.dp) { onVerdict(null) }
-        RoundButton("♥", Red, 54.dp) { onVerdict(true) }
-        RoundButton("⤨", Muted, 46.dp, onShuffle)
+        RoundIconButton(onClick = onUndo) { UndoGlyph() }
+        RoundIconButton(onClick = onShuffle) { ShuffleGlyph() }
     }
 }
 
 @Composable
-private fun RoundButton(glyph: String, color: Color, size: Dp, onClick: () -> Unit) {
+private fun RoundIconButton(onClick: () -> Unit, icon: @Composable () -> Unit) {
     Box(
-        Modifier.size(size).clip(CircleShape).background(Surface)
-            .border(1.dp, Stroke, CircleShape)
+        Modifier.size(44.dp).clip(CircleShape).background(Surface)
+            .border(1.dp, Edge, CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
-    ) {
-        Text(glyph, color = color, fontFamily = GeistFontFamily, fontSize = if (size > 50.dp) 22.sp else 18.sp, fontWeight = FontWeight.Medium)
+    ) { icon() }
+}
+
+/** A rounded U-turn arrow, pointing left. */
+@Composable
+private fun UndoGlyph() {
+    Canvas(Modifier.size(20.dp)) {
+        val s = size.minDimension
+        val stroke = Stroke(width = s * 0.13f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val line = Color(0xFFE6E6E6)
+        val path = Path().apply {
+            moveTo(s * 0.74f, s * 0.78f)
+            lineTo(s * 0.74f, s * 0.46f)
+            cubicTo(s * 0.74f, s * 0.24f, s * 0.62f, s * 0.22f, s * 0.44f, s * 0.22f)
+            lineTo(s * 0.26f, s * 0.22f)
+        }
+        drawPath(path, line, style = stroke)
+        val head = Path().apply {
+            moveTo(s * 0.40f, s * 0.10f)
+            lineTo(s * 0.24f, s * 0.22f)
+            lineTo(s * 0.40f, s * 0.34f)
+        }
+        drawPath(head, line, style = stroke)
+    }
+}
+
+/** Two crossing arrows, pointing right. */
+@Composable
+private fun ShuffleGlyph() {
+    Canvas(Modifier.size(20.dp)) {
+        val s = size.minDimension
+        val stroke = Stroke(width = s * 0.13f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val line = Color(0xFFE6E6E6)
+        val upper = Path().apply {
+            moveTo(s * 0.14f, s * 0.30f)
+            lineTo(s * 0.36f, s * 0.30f)
+            cubicTo(s * 0.58f, s * 0.30f, s * 0.56f, s * 0.70f, s * 0.72f, s * 0.70f)
+            lineTo(s * 0.82f, s * 0.70f)
+        }
+        val lower = Path().apply {
+            moveTo(s * 0.14f, s * 0.70f)
+            lineTo(s * 0.36f, s * 0.70f)
+            cubicTo(s * 0.58f, s * 0.70f, s * 0.56f, s * 0.30f, s * 0.72f, s * 0.30f)
+            lineTo(s * 0.82f, s * 0.30f)
+        }
+        drawPath(upper, line, style = stroke)
+        drawPath(lower, line, style = stroke)
+        listOf(s * 0.70f to s * 0.18f, s * 0.70f to s * 0.58f).forEach { (x, y) ->
+            val head = Path().apply {
+                moveTo(x, y)
+                lineTo(x + s * 0.14f, y + s * 0.12f)
+                lineTo(x, y + s * 0.24f)
+            }
+            drawPath(head, line, style = stroke)
+        }
     }
 }
 
@@ -188,8 +244,6 @@ private fun SwipeCard(
     score: SwipeModel.Match,
     depth: Int,
     pull: MutableFloatState,
-    command: Pair<String, Boolean?>?,
-    onCommandDone: () -> Unit,
     onSwipe: (PreviewCard, Boolean?) -> Unit,
     onToggle: () -> Unit,
     playback: () -> Pair<Float, Boolean>
@@ -221,14 +275,6 @@ private fun SwipeCard(
         }
         offset.animateTo(target, spring(stiffness = 180f, visibilityThreshold = Offset(8f, 8f)), velocity)
         onSwipe(card, liked)
-    }
-    LaunchedEffect(command) {
-        val c = command ?: return@LaunchedEffect
-        if (c.first == track.id) {
-            // Cleared before the card leaves, so an undo does not replay the swipe.
-            onCommandDone()
-            fly(c.second, Offset.Zero)
-        }
     }
     val drag = if (depth != 0) Modifier else Modifier.pointerInput(track.id) {
         detectTapGestures { onToggle() }
@@ -292,14 +338,18 @@ private fun SwipeCard(
         Box(
             Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = 0.35f),
-                    0.28f to Color.Transparent,
-                    0.62f to Color.Transparent,
+                    0f to Color.Black.copy(alpha = 0.78f),
+                    0.32f to Color.Black.copy(alpha = 0.18f),
+                    0.55f to Color.Transparent,
                     1f to Color.Black.copy(alpha = 0.92f)
                 )
             )
         )
-        MatchBadge(score, Modifier.align(Alignment.TopStart).padding(18.dp))
+        DotWave(Modifier.fillMaxWidth().height(180.dp))
+        Column(Modifier.align(Alignment.TopStart).padding(20.dp)) {
+            Dot("${score.percent}%", 42)
+            Body(if (score.known) "Taste match" else "New artist", 12, Color(0xFFD0D0D0))
+        }
         Column(Modifier.align(Alignment.BottomStart).padding(20.dp)) {
             Body("More like ${track.artist}", 11, Color.White, modifier = Modifier.background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 5.dp))
             Spacer(Modifier.height(10.dp))
@@ -321,30 +371,29 @@ private fun SwipeCard(
     }
 }
 
+/** A rippling field of dots that fades into the cover. */
 @Composable
-private fun MatchBadge(m: SwipeModel.Match, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(18.dp)
-    // Opaque plate: readable on any cover.
-    Column(
-        modifier.background(Color.Black.copy(alpha = 0.72f), shape).border(1.dp, Color(0x33FFFFFF), shape)
-            .padding(horizontal = 14.dp, vertical = 10.dp)
-    ) {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text("${m.percent}", color = Color.White, fontFamily = GeistFontFamily, fontSize = 34.sp, fontWeight = FontWeight.Bold)
-            Text("%", color = Red, fontFamily = GeistFontFamily, fontSize = 16.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(start = 2.dp, bottom = 5.dp))
-        }
-        Body(if (m.known) "Taste match" else "New artist", 11, Muted)
-        Spacer(Modifier.height(8.dp))
-        Box(Modifier.width(84.dp).height(3.dp).clip(RoundedCornerShape(50)).background(Color(0x33FFFFFF))) {
-            Box(Modifier.fillMaxWidth((m.percent / 100f).coerceIn(0.05f, 1f)).fillMaxHeight().background(Red))
+private fun DotWave(modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val step = 12.dp.toPx()
+        val cols = (size.width / step).toInt()
+        val rows = (size.height / step).toInt()
+        for (j in 0 until rows) for (i in 0 until cols) {
+            val wave = sin(i * 0.55f + j * 0.32f)
+            val fade = 1f - j.toFloat() / rows
+            val a = (fade * fade * (0.42f + 0.32f * wave)).coerceIn(0f, 1f)
+            if (a > 0.02f) drawCircle(Color.White.copy(alpha = a), step * (0.15f + 0.045f * wave), Offset((i + 0.5f) * step, (j + 0.5f) * step))
         }
     }
 }
 
-private enum class Verdict(val label: String, val tint: Color, val ink: Color, val glyph: String) {
-    LIKE("Like", Red, Color.White, "♥"),
-    NOPE("Nope", Color(0xFFF5F5F7), Color.Black, "✕"),
-    MID("Mid", Amber, Color.Black, "↓")
+private enum class Verdict(val label: String, val tint: Color, val glyph: List<String>) {
+    LIKE("LIKE", Red, listOf(
+        ".##...##.", "####.####", "#########", "#########", ".#######.", "..#####..", "...###...", "....#....")),
+    NOPE("NOPE", Color(0xFFF5F5F7), listOf(
+        "##.....##", "###...###", ".###.###.", "..#####..", "...###...", "..#####..", ".###.###.", "###...###", "##.....##")),
+    MID("MID", Amber, listOf(
+        "....#....", "....#....", "....#....", "....#....", "##..#..##", ".##.#.##.", "..#####..", "...###...", "....#...."))
 }
 
 /** The verdict a drag is heading for, and how far along it is (1 = releasing commits). */
@@ -364,23 +413,22 @@ private fun verdictFor(o: Offset, width: Float, height: Float): Pair<Verdict, Fl
 private fun BoxScope.VerdictOverlay(read: () -> Pair<Verdict, Float>) {
     val verdict by remember { derivedStateOf { read().first } }
     val armed by remember { derivedStateOf { read().second >= 1f } }
-    val pop by animateFloatAsState(if (armed) 1.08f else 1f, spring(dampingRatio = 0.5f, stiffness = 500f), label = "pop")
+    val pop by animateFloatAsState(if (armed) 1.06f else 1f, spring(dampingRatio = 0.5f, stiffness = 500f), label = "pop")
     Box(Modifier.matchParentSize().graphicsLayer { alpha = (read().second * 1.4f).coerceIn(0f, 1f) }) {
-        // Dim the art, then name the verdict once the drag is past the halfway mark.
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)))
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)))
         Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(
-                Modifier.size(104.dp).graphicsLayer { scaleX = pop; scaleY = pop }
-                    .background(verdict.tint, CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(verdict.glyph, color = verdict.ink, fontFamily = GeistFontFamily, fontSize = 44.sp, fontWeight = FontWeight.Bold)
+            Canvas(Modifier.size(92.dp).graphicsLayer { scaleX = pop; scaleY = pop }) {
+                val rows = verdict.glyph
+                val cell = size.width / rows[0].length
+                val top = (size.height - rows.size * cell) / 2f
+                rows.forEachIndexed { j, row ->
+                    row.forEachIndexed { i, c ->
+                        if (c == '#') drawCircle(verdict.tint, cell * 0.36f, Offset((i + 0.5f) * cell, top + (j + 0.5f) * cell))
+                    }
+                }
             }
             Spacer(Modifier.height(16.dp))
-            Text(
-                verdict.label, color = Color.White, fontFamily = GeistFontFamily, fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(50)).padding(horizontal = 18.dp, vertical = 6.dp)
-            )
+            Dot(verdict.label, 18, verdict.tint)
         }
     }
 }
