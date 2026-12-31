@@ -224,7 +224,7 @@ fun InsightsScreen(
                         ) {
                             val ledColor by animateColorAsState(
                                 targetValue = if (isPlaying) nothingRed else onMutedText.copy(alpha = 0.42f),
-                                animationSpec = tween(280),
+                                animationSpec = tween(280, easing = com.example.ui.theme.SoftEase),
                                 label = "studio_led_color"
                             )
                             Box(

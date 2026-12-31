@@ -255,6 +255,41 @@ class NothingMusicRepository(
         )
     }
 
+    /** Starts the tracks on the user's active Spotify device. Returns an error message, or null. */
+    suspend fun playOnSpotify(tracks: List<TrackItem>): String? = try {
+        val bearer = getValidSpotifyBearer()
+        if (bearer == null) "Connect Spotify first" else {
+            val uris = tracks.take(5).mapNotNull { resolveSpotifyTrackIdIfNeeded(it, bearer) }.map { "spotify:track:$it" }
+            if (uris.isEmpty()) "Not found on Spotify"
+            else if (spotifyWebApi.playUris(bearer, mapOf("uris" to uris)).isSuccessful) null
+            else "Open Spotify on a device (Premium needed)"
+        }
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+    catch (e: Exception) { "Spotify playback failed" }
+
+    suspend fun spotifyState() = spotifyCall { spotifyWebApi.getPlaybackState(it).body() }
+
+    suspend fun <T> spotifyCall(block: suspend (String) -> T): T? {
+        val bearer = getValidSpotifyBearer() ?: return null
+        return try { block(bearer) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { null }
+    }
+
+    suspend fun seekSpotify(ms: Long) = spotifyCall { spotifyWebApi.seekRemote(it, ms) }
+    suspend fun skipSpotify(next: Boolean) = spotifyCall {
+        if (next) spotifyWebApi.skipNextRemote(it) else spotifyWebApi.skipPreviousRemote(it)
+    }
+
+    suspend fun toggleSpotify() {
+        val bearer = getValidSpotifyBearer() ?: return
+        try {
+            if (spotifyWebApi.getPlaybackState(bearer).body()?.isPlaying == true) spotifyWebApi.pauseRemote(bearer)
+            else spotifyWebApi.resumeRemote(bearer)
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { }
+    }
+
     private suspend fun getValidSpotifyBearer(): String? {
         val (access, refresh, expiresAt) = prefsStore.getSpotifyTokenTuple()
         if (access.isNullOrBlank()) return null
@@ -766,6 +801,11 @@ class NothingMusicRepository(
     }
 
     suspend fun fetchAlbumPage(seedTrack: TrackItem): CollectionPageState {
+        if (effectiveAttempt == 0) {
+            kotlinx.coroutines.withContext(Dispatchers.IO) {
+                com.example.data.remote.PlaybackSources.lossless("${track.title} ${track.artist}", track.durationMs)
+            }?.let { return it }
+        }
         val settings = prefsStore.glyphSettingsFlow.first()
         return FullStreamEngine.fetchAlbumCollection(seedTrack, settings.audioQualityTier)
     }

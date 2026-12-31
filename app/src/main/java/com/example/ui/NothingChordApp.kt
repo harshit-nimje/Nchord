@@ -1,5 +1,6 @@
 package com.example.ui
 
+import androidx.lifecycle.repeatOnLifecycle
 import android.content.Intent
 import android.media.audiofx.AudioEffect
 import android.net.Uri
@@ -170,6 +171,15 @@ private val DOCK_ITEMS = listOf(
 
 @Composable
 fun NothingChordApp(viewModel: NothingChordViewModel) {
+    val spotifyLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.LaunchedEffect(spotifyLifecycle) {
+        spotifyLifecycle.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            while (true) {
+                viewModel.syncSpotifyPlayer()
+                kotlinx.coroutines.delay(3000)
+            }
+        }
+    }
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val bannerAudioState by viewModel.playbackBannerState.collectAsStateWithLifecycle()
@@ -646,8 +656,8 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
                     ) {
                         AnimatedVisibility(
                             visible = uiState.feedbackMessage != null,
-                            enter = fadeIn(tween(160)) + scaleIn(initialScale = 0.92f),
-                            exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.92f)
+                            enter = fadeIn(tween(160, easing = com.example.ui.theme.SoftEase)) + scaleIn(initialScale = 0.92f),
+                            exit = fadeOut(tween(150, easing = com.example.ui.theme.SoftEase)) + scaleOut(targetScale = 0.92f)
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 NothingFeedbackPill(message = uiState.feedbackMessage.orEmpty())
@@ -657,8 +667,8 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
 
                         AnimatedVisibility(
                             visible = hasActiveTrack,
-                            enter = fadeIn(tween(220)) + slideInVertically(spring(stiffness = Spring.StiffnessMediumLow)) { it / 2 },
-                            exit = fadeOut(tween(160)) + slideOutVertically { it / 2 }
+                            enter = fadeIn(tween(220, easing = com.example.ui.theme.SoftEase)) + slideInVertically(spring(stiffness = Spring.StiffnessMediumLow)) { it / 2 },
+                            exit = fadeOut(tween(160, easing = com.example.ui.theme.SoftEase)) + slideOutVertically { it / 2 }
                         ) {
                             Column {
                                 NothingMiniPlayerPill(
@@ -692,15 +702,15 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
         // Dedicated Full-Screen Account & Settings Page (triggered from top-left Account button)
         AnimatedVisibility(
             visible = uiState.isAccountPageOpen,
-            enter = fadeIn(tween(180)) + slideInVertically(
+            enter = fadeIn(tween(180, easing = com.example.ui.theme.SoftEase)) + slideInVertically(
                 animationSpec = spring(
                     dampingRatio = Spring.DampingRatioNoBouncy,
                     stiffness = Spring.StiffnessMediumLow
                 ),
                 initialOffsetY = { it / 10 }
             ),
-            exit = fadeOut(tween(140)) + slideOutVertically(
-                animationSpec = tween(180),
+            exit = fadeOut(tween(140, easing = com.example.ui.theme.SoftEase)) + slideOutVertically(
+                animationSpec = tween(180, easing = com.example.ui.theme.SoftEase),
                 targetOffsetY = { it / 12 }
             )
         ) {
@@ -786,7 +796,7 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
         // Full-Screen Immersive Nchord Deck (collects 12Hz audioState strictly inside this scope!)
         AnimatedVisibility(
             visible = uiState.isFullPlayerOpen && hasActiveTrack,
-            enter = fadeIn(tween(200)) + slideInVertically(
+            enter = fadeIn(tween(200, easing = com.example.ui.theme.SoftEase)) + slideInVertically(
                 animationSpec = spring(
                     dampingRatio = Spring.DampingRatioNoBouncy,
                     stiffness = Spring.StiffnessMediumLow
@@ -795,10 +805,10 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
             ),
             exit = if (playerDismissedBySwipe) {
                 // Sheet already slid completely off-screen during swipe release — avoid duplicate slide-out bounce
-                fadeOut(tween(40))
+                fadeOut(tween(40, easing = com.example.ui.theme.SoftEase))
             } else {
-                fadeOut(tween(160)) + slideOutVertically(
-                    animationSpec = tween(220),
+                fadeOut(tween(160, easing = com.example.ui.theme.SoftEase)) + slideOutVertically(
+                    animationSpec = tween(220, easing = com.example.ui.theme.SoftEase),
                     targetOffsetY = { it }
                 )
             }
@@ -1025,8 +1035,8 @@ private fun ExpandedMainStage(
             ) {
                 AnimatedVisibility(
                     visible = uiState.feedbackMessage != null,
-                    enter = fadeIn(tween(160)) + scaleIn(initialScale = 0.92f),
-                    exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.92f)
+                    enter = fadeIn(tween(160, easing = com.example.ui.theme.SoftEase)) + scaleIn(initialScale = 0.92f),
+                    exit = fadeOut(tween(150, easing = com.example.ui.theme.SoftEase)) + scaleOut(targetScale = 0.92f)
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         NothingFeedbackPill(message = uiState.feedbackMessage.orEmpty())
@@ -1036,8 +1046,8 @@ private fun ExpandedMainStage(
 
                 AnimatedVisibility(
                     visible = hasActiveTrack,
-                    enter = fadeIn(tween(220)) + slideInVertically(spring(stiffness = Spring.StiffnessMediumLow)) { it / 2 },
-                    exit = fadeOut(tween(160)) + slideOutVertically { it / 2 }
+                    enter = fadeIn(tween(220, easing = com.example.ui.theme.SoftEase)) + slideInVertically(spring(stiffness = Spring.StiffnessMediumLow)) { it / 2 },
+                    exit = fadeOut(tween(160, easing = com.example.ui.theme.SoftEase)) + slideOutVertically { it / 2 }
                 ) {
                     val expPrevTrack = if (uiState.currentQueueIndex > 0) {
                         uiState.queue.getOrNull(uiState.currentQueueIndex - 1)
@@ -1118,7 +1128,7 @@ private fun FrostedGlassDock(
                         } else {
                             MaterialTheme.colorScheme.onSurface.copy(alpha = 0.80f)
                         },
-                        animationSpec = tween(180),
+                        animationSpec = tween(180, easing = com.example.ui.theme.SoftEase),
                         label = "dock_icon_tint"
                     )
 
@@ -1179,8 +1189,8 @@ private fun AnimatedTabContent(
     AnimatedContent(
         targetState = uiState.activeTab,
         transitionSpec = {
-            (fadeIn(tween(200)) + slideInVertically(tween(220)) { it / 32 }) togetherWith
-                fadeOut(tween(140))
+            (fadeIn(tween(200, easing = com.example.ui.theme.SoftEase)) + slideInVertically(tween(220, easing = com.example.ui.theme.SoftEase)) { it / 32 }) togetherWith
+                fadeOut(tween(140, easing = com.example.ui.theme.SoftEase))
         },
         label = "tab_page_transition",
         modifier = modifier

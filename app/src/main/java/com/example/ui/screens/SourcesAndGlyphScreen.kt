@@ -187,6 +187,7 @@ fun SourcesAndGlyphScreen(
         contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 8.dp, bottom = 192.dp),
         verticalArrangement = Arrangement.spacedBy(24.dp)
     ) {
+        item(key = "playback_source") { PlaybackSourceSection() }
         if (onBack != null) {
             item(key = "account_top_bar") {
                 Row(
@@ -1249,12 +1250,12 @@ private fun PolaritySegment(
 ) {
     val bg by animateColorAsState(
         targetValue = if (selected) MaterialTheme.colorScheme.onBackground else Color.Transparent,
-        animationSpec = tween(200),
+        animationSpec = tween(200, easing = com.example.ui.theme.SoftEase),
         label = "pol_bg"
     )
     val fg by animateColorAsState(
         targetValue = if (selected) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.onSurfaceVariant,
-        animationSpec = tween(200),
+        animationSpec = tween(200, easing = com.example.ui.theme.SoftEase),
         label = "pol_fg"
     )
     Box(

@@ -922,7 +922,7 @@ private fun SoftSearchPill(
         } else {
             MaterialTheme.colorScheme.onBackground.copy(alpha = 0.06f)
         },
-        animationSpec = tween(200),
+        animationSpec = tween(200, easing = com.example.ui.theme.SoftEase),
         label = "search_pill_bg"
     )
     val fg by animateColorAsState(
@@ -931,7 +931,7 @@ private fun SoftSearchPill(
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant
         },
-        animationSpec = tween(200),
+        animationSpec = tween(200, easing = com.example.ui.theme.SoftEase),
         label = "search_pill_fg"
     )
 

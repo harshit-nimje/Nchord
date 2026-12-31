@@ -367,6 +367,17 @@ class NothingAudioEngine(private val context: Context) {
         )
     }
 
+    /** Shows what Spotify is playing in the in-app player. The local player stays paused. */
+    fun mirrorRemote(track: com.example.data.model.TrackItem?, positionMs: Long, durationMs: Long, playing: Boolean) {
+        _state.value = _state.value.copy(
+            currentTrack = track ?: _state.value.currentTrack,
+            currentPositionMs = positionMs,
+            durationMs = durationMs,
+            isPlaying = playing,
+            isBuffering = false
+        )
+    }
+
     fun playTrack(
         track: TrackItem,
         resolved: ResolvedStreamResult,

@@ -39,16 +39,6 @@ fun NothingHomeHero(
     val ink = MaterialTheme.colorScheme.onBackground
 
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = greeting,
-                style = MaterialTheme.typography.headlineSmall.copy(fontFamily = NdotFontFamily),
-                color = ink
-            )
-        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (canShuffle) HeroChip("SHUFFLE", filled = true, onShuffle)
             HeroChip("FLOW", filled = false, onFlow)

@@ -840,7 +840,7 @@ fun FullScreenNothingPlayer(
                                             } else {
                                                 Color.Transparent
                                             },
-                                            animationSpec = tween(200),
+                                            animationSpec = tween(200, easing = com.example.ui.theme.SoftEase),
                                             label = "player_tab_bg_$pageIdx"
                                         )
                                         val tabFg by animateColorAsState(
@@ -849,7 +849,7 @@ fun FullScreenNothingPlayer(
                                             } else {
                                                 MaterialTheme.colorScheme.onBackground.copy(alpha = 0.74f)
                                             },
-                                            animationSpec = tween(200),
+                                            animationSpec = tween(200, easing = com.example.ui.theme.SoftEase),
                                             label = "player_tab_fg_$pageIdx"
                                         )
                                         Box(
@@ -1249,6 +1249,7 @@ fun FullScreenNothingPlayer(
                         Spacer(modifier = Modifier.height(10.dp))
 
                         // The line being sung right now, in the gap above the progress bar.
+                        Spacer(Modifier.height(16.dp))
                         ActiveLyricLine(
                             lyrics = uiState.lyrics,
                             offsetMs = uiState.lyricsOffsetMs,
@@ -1418,41 +1419,28 @@ private fun rememberLivePlaybackPositionMs(
     val latestSpeed by rememberUpdatedState(audioState.playbackSpeed)
     val latestIsBuffering by rememberUpdatedState(audioState.isBuffering)
 
-    LaunchedEffect(audioState.currentPositionMs, audioState.isPlaying, active) {
-        if (!active || !audioState.isPlaying || abs(livePositionMs - audioState.currentPositionMs) > 140L) {
-            livePositionMs = audioState.currentPositionMs
+    LaunchedEffect(audioState.isPlaying, trackId, active) {
+        var last = withFrameNanos { it }
+        var exact = latestAnchorPos.toDouble()
+        var seen = latestAnchorPos
+        while (true) {
+            val now = withFrameNanos { it }
+            val dt = ((now - last) / 1_000_000.0).coerceIn(0.0, 100.0)
+            last = now
+            val anchor = latestAnchorPos
+            val fresh = anchor != seen
+            seen = anchor
+            val playing = audioState.isPlaying && active && !latestIsBuffering
+            if (playing) exact += dt * latestSpeed
+            val err = anchor - exact
+            // Jump only for real seeks; otherwise ease forward and never step back.
+            if (fresh && kotlin.math.abs(err) > 1500) exact = anchor.toDouble()
+            else if (fresh && err > 0) exact += err * 0.25
+            if (latestDuration > 0) exact = exact.coerceAtMost(latestDuration.toDouble())
+            livePositionMs = exact.toLong()
         }
     }
 
-    LaunchedEffect(audioState.isPlaying, trackId, active) {
-        if (!active || !audioState.isPlaying) {
-            livePositionMs = latestAnchorPos
-            return@LaunchedEffect
-        }
-        var lastNanos = withFrameNanos { it }
-        while (true) {
-            val nowNanos = withFrameNanos { it }
-            val rawDeltaNanos = nowNanos - lastNanos
-            if (latestLowPower && rawDeltaNanos in 0L until 48_000_000L) {
-                continue
-            }
-            val elapsedMs = (((rawDeltaNanos) / 1_000_000.0) * latestSpeed)
-                .toLong()
-                .coerceIn(0L, 64L)
-            lastNanos = nowNanos
-            if (!latestIsBuffering) {
-                val maxDur = latestDuration.coerceAtLeast(1L)
-                val stepped = (livePositionMs + elapsedMs).coerceAtMost(maxDur)
-                val drift = latestAnchorPos - stepped
-                livePositionMs = when {
-                    abs(drift) > 180L -> latestAnchorPos
-                    drift > 28L -> (stepped + 2L).coerceAtMost(maxDur)
-                    drift < -95L -> (stepped - 1L).coerceAtLeast(0L)
-                    else -> stepped
-                }
-            }
-        }
-    }
     return livePositionMs
 }
 
@@ -1554,19 +1542,22 @@ private fun ActiveLyricLine(
     val effective = (positionMs + offsetMs + 150L).coerceAtLeast(0L)
     val index = lyrics.indexOfLast { it.timestampMs <= effective }.coerceAtLeast(0)
     val line = lyrics.getOrNull(index) ?: return
+    androidx.compose.animation.Crossfade(line.text, animationSpec = androidx.compose.animation.core.tween(220, easing = com.example.ui.theme.SoftEase), label = "lyric") { words ->
     Text(
-        text = line.text,
+        text = words,
         style = MaterialTheme.typography.titleMedium.copy(
             fontFamily = LyricsFontFamily,
             fontWeight = FontWeight.Medium
         ),
         color = MaterialTheme.colorScheme.onBackground,
-        maxLines = 1,
+        maxLines = 2,
         overflow = TextOverflow.Ellipsis,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("active_lyric_line")
     )
+    }
+    Spacer(Modifier.height(12.dp))
 }
 
 @Composable

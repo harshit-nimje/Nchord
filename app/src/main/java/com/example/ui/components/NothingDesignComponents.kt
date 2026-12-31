@@ -552,8 +552,16 @@ fun NothingCleanHeader(
         Spacer(modifier = Modifier.width(12.dp))
 
         Text(
-            text = title,
-            style = MaterialTheme.typography.displaySmall,
+            text = if (title.equals("nchord", ignoreCase = true)) remember {
+                when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
+                    in 5..11 -> "Good morning"
+                    in 12..16 -> "Good afternoon"
+                    in 17..21 -> "Good evening"
+                    else -> "Late night"
+                }
+            } else title,
+            maxLines = 1,
+            style = MaterialTheme.typography.displaySmall.copy(fontSize = 26.sp),
             color = MaterialTheme.colorScheme.onBackground,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -584,7 +592,7 @@ fun NothingSegmentedIndicator(
                 } else {
                     MaterialTheme.colorScheme.onBackground.copy(alpha = 0.16f)
                 },
-                animationSpec = tween(220),
+                animationSpec = tween(220, easing = com.example.ui.theme.SoftEase),
                 label = "seg_bar_$i"
             )
             Box(
@@ -947,7 +955,7 @@ fun NothingDotScrubber(
     )
     val animatedBedColor by animateColorAsState(
         targetValue = activeTrackBedColor,
-        animationSpec = tween(140),
+        animationSpec = tween(140, easing = com.example.ui.theme.SoftEase),
         label = "scrubber_bed_tint"
     )
 
@@ -1056,7 +1064,7 @@ fun NothingDotScrubber(
             if (dotX > targetPillRight + clearancePx) {
                 drawCircle(
                     color = dotColor,
-                    radius = dotRadiusPx,
+                    radius = dotRadiusPx * (0.9f + 0.3f * kotlin.math.sin(dotX / 26.dp.toPx() - targetPillRight / 7.dp.toPx())),
                     center = Offset(dotX, centerY)
                 )
             }

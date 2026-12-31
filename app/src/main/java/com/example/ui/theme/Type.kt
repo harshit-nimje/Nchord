@@ -17,20 +17,20 @@ import com.example.R
 val NdotFontFamily: FontFamily = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
     FontFamily(
         Font(
-            resId = R.font.doto,
+            resId = R.font.nothing_font,
             weight = FontWeight.Normal,
             variationSettings = FontVariation.Settings(FontVariation.weight(650))
         ),
         Font(
-            resId = R.font.doto,
+            resId = R.font.nothing_font,
             weight = FontWeight.Bold,
             variationSettings = FontVariation.Settings(FontVariation.weight(800))
         )
     )
 } else {
     FontFamily(
-        Font(R.font.doto, FontWeight.Normal),
-        Font(R.font.doto, FontWeight.Bold)
+        Font(R.font.nothing_font, FontWeight.Normal),
+        Font(R.font.nothing_font, FontWeight.Bold)
     )
 }
 
@@ -40,7 +40,11 @@ val MonoFontFamily = FontFamily(
     Font(R.font.space_mono, FontWeight.Bold)
 )
 
+val GroteskFontFamily = FontFamily(Font(R.font.space_grotesk))
+
 // Geist — the app's normal face. The dot-matrix face (NdotFontFamily) stays for numerals.
+val SoftEase = androidx.compose.animation.core.CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+
 val GeistFontFamily: FontFamily = FontFamily(
     Font(R.font.geist_regular, FontWeight.Normal),
     Font(R.font.geist_medium, FontWeight.Medium),
@@ -152,7 +156,7 @@ val Typography = Typography(
         platformStyle = CleanPlatformTextStyle
     ),
     titleMedium = TextStyle(
-        fontFamily = GeistFontFamily,
+        fontFamily = GroteskFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 15.sp,
         lineHeight = 22.sp,
@@ -160,7 +164,7 @@ val Typography = Typography(
         platformStyle = CleanPlatformTextStyle
     ),
     titleSmall = TextStyle(
-        fontFamily = GeistFontFamily,
+        fontFamily = GroteskFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 13.sp,
         lineHeight = 19.sp,
@@ -168,7 +172,7 @@ val Typography = Typography(
         platformStyle = CleanPlatformTextStyle
     ),
     bodyLarge = TextStyle(
-        fontFamily = GeistFontFamily,
+        fontFamily = GroteskFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
         lineHeight = 23.sp,
@@ -176,7 +180,7 @@ val Typography = Typography(
         platformStyle = CleanPlatformTextStyle
     ),
     bodyMedium = TextStyle(
-        fontFamily = GeistFontFamily,
+        fontFamily = GroteskFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 13.sp,
         lineHeight = 20.sp,
@@ -184,7 +188,7 @@ val Typography = Typography(
         platformStyle = CleanPlatformTextStyle
     ),
     bodySmall = TextStyle(
-        fontFamily = GeistFontFamily,
+        fontFamily = GroteskFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
         lineHeight = 18.sp,
@@ -192,7 +196,7 @@ val Typography = Typography(
         platformStyle = CleanPlatformTextStyle
     ),
     labelLarge = TextStyle(
-        fontFamily = GeistFontFamily,
+        fontFamily = GroteskFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 13.sp,
         lineHeight = 18.sp,

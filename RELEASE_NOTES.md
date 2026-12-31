@@ -1,3 +1,14 @@
+# Nchord v3.2.0
+
+- Steadier playback time and lyric highlight
+- Live lyric line in the player
+- Nothing dot-matrix font and greeting header
+- Redesigned Studio
+- Spotify-only playback mode and lossless add-ons
+- Softer motion and dot wave ripple
+
+---
+
 # Nchord v1.0.0 — First Official Release
 
 Artistic Nothing-inspired full-length music player for Android with a native **144Hz high-refresh-rate UI**, real-time **FFT Glyph Matrix audio visualizer**, **ad-free YouTube Music & 320 kbps / Hi-Res FLAC streaming**, **per-client Spotify OAuth 2.0 PKCE sync**, synced **LRCLIB lyrics**, and zero-lag **offline downloads**.

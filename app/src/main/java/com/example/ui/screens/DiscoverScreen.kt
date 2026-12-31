@@ -337,7 +337,7 @@ fun DiscoverScreen(
                             } else {
                                 MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
                             },
-                            animationSpec = tween(180),
+                            animationSpec = tween(180, easing = com.example.ui.theme.SoftEase),
                             label = "home_filter_bg"
                         )
                         val fg by animateColorAsState(
@@ -346,7 +346,7 @@ fun DiscoverScreen(
                             } else {
                                 MaterialTheme.colorScheme.onSurface
                             },
-                            animationSpec = tween(180),
+                            animationSpec = tween(180, easing = com.example.ui.theme.SoftEase),
                             label = "home_filter_fg"
                         )
 

@@ -143,7 +143,8 @@ data class SpotifyDeviceDto(
 data class SpotifyPlaybackStateDto(
     @Json(name = "is_playing") val isPlaying: Boolean? = null,
     @Json(name = "device") val device: SpotifyDeviceDto? = null,
-    @Json(name = "item") val item: SpotifyTrackDto? = null
+    @Json(name = "item") val item: SpotifyTrackDto? = null,
+    @Json(name = "progress_ms") val progressMs: Long? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -223,6 +224,18 @@ interface SpotifyWebApi {
     @PUT("v1/me/player/pause")
     suspend fun pauseRemote(
         @Header("Authorization") bearer: String
+    ): Response<Unit>
+
+    @PUT("v1/me/player/play")
+    suspend fun playUris(
+        @Header("Authorization") bearer: String,
+        @retrofit2.http.Body body: Map<String, @JvmSuppressWildcards List<String>>
+    ): Response<Unit>
+
+    @PUT("v1/me/player/seek")
+    suspend fun seekRemote(
+        @Header("Authorization") bearer: String,
+        @Query("position_ms") positionMs: Long
     ): Response<Unit>
 
     @PUT("v1/me/player/play")

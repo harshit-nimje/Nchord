@@ -196,7 +196,7 @@ fun LibraryScreen(
                     } else {
                         MaterialTheme.colorScheme.onBackground.copy(alpha = 0.06f)
                     },
-                    animationSpec = tween(200),
+                    animationSpec = tween(200, easing = com.example.ui.theme.SoftEase),
                     label = "lib_seg_bg"
                 )
                 val fg by animateColorAsState(
@@ -205,7 +205,7 @@ fun LibraryScreen(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     },
-                    animationSpec = tween(200),
+                    animationSpec = tween(200, easing = com.example.ui.theme.SoftEase),
                     label = "lib_seg_fg"
                 )
 
@@ -298,9 +298,9 @@ fun LibraryScreen(
         AnimatedContent(
             targetState = activeSegment,
             transitionSpec = {
-                (fadeIn(tween(220)) + slideInHorizontally(tween(260)) {
+                (fadeIn(tween(220, easing = com.example.ui.theme.SoftEase)) + slideInHorizontally(tween(260, easing = com.example.ui.theme.SoftEase)) {
                     if (targetState > initialState) it / 6 else -it / 6
-                }) togetherWith fadeOut(tween(160))
+                }) togetherWith fadeOut(tween(160, easing = com.example.ui.theme.SoftEase))
             },
             label = "library_segment_fade",
             modifier = Modifier
@@ -814,7 +814,7 @@ private fun Modifier.riseIn(): Modifier = composed {
     var shown by rememberSaveable { mutableStateOf(false) }
     val progress = remember { Animatable(if (shown) 1f else 0f) }
     LaunchedEffect(Unit) {
-        progress.animateTo(1f, tween(280))
+        progress.animateTo(1f, tween(280, easing = com.example.ui.theme.SoftEase))
         shown = true
     }
     graphicsLayer {
