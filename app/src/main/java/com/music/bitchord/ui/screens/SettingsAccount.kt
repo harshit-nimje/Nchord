@@ -58,30 +58,4 @@ internal fun AccountSettings(
             )
         }
     }
-    // Where to report a bug, ask for a feature or get into the beta. Plain
-    // rows rather than a card, so the page draws no gradient or buttons and
-    // the links are found by the settings search like any other row.
-    val context = LocalContext.current
-    SearchableSettingsGroup(search, header = stringResource(R.string.community_header)) {
-        val discordTitle = stringResource(R.string.community_discord)
-        row(discordTitle, "community", "beta", "bugs", "features", "server") {
-            SettingsRow(
-                iconPainter = painterResource(R.drawable.ic_discord),
-                title = discordTitle,
-                subtitle = stringResource(R.string.community_discord_subtitle),
-                onClick = { openCommunityLink(context, COMMUNITY_DISCORD_URL) },
-            )
-        }
-        val redditTitle = stringResource(R.string.community_reddit)
-        row(redditTitle, "community", "subreddit", "forum") {
-            SettingsRow(
-                icon = Icons.Rounded.Forum,
-                // Reddit's orange, as the old community card drew it.
-                iconTint = Color(0xFFFF4500),
-                title = redditTitle,
-                subtitle = stringResource(R.string.community_reddit_subtitle),
-                onClick = { openCommunityLink(context, COMMUNITY_REDDIT_URL) },
-            )
-        }
-    }
 }

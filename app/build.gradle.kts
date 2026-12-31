@@ -75,13 +75,13 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.music.bitchord"
+        applicationId = "com.aistudio.nothingchord.vxqrlp"
         // 26 keeps reach wide; real-time blur (RenderEffect) kicks in on API 31+,
         // Haze falls back to a translucent scrim below that.
         minSdk = 26
         targetSdk = 36
-        versionCode = 134
-        versionName = "3.0.29"
+        versionCode = 8
+        versionName = "3.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -124,8 +124,8 @@ android {
     productFlavors {
         create("dev") {
             dimension = "env"
-            applicationId = "com.dev.bitchord"
-            resValue("string", "app_name", "Auris")
+            applicationId = "com.aistudio.nothingchord.vxqrlp.dev"
+            resValue("string", "app_name", "NChord Dev")
         }
         create("prod") {
             dimension = "env"

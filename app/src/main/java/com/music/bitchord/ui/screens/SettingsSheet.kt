@@ -566,21 +566,17 @@ private fun SettingsColophon() {
     }
     Text(
         text = buildAnnotatedString {
-            append("Auris $version  ")
+            append("NChord $version  ")
             val linkStyles = TextLinkStyles(
                 style = SpanStyle(
                     color = MaterialTheme.colorScheme.primary,
                     textDecoration = TextDecoration.Underline,
                 ),
             )
-            withLink(LinkAnnotation.Url("https://discord.gg/8VnWqcuzqg", linkStyles)) {
-                append("Discord")
+            withLink(LinkAnnotation.Url("https://github.com/harshit-nimje/Nchord", linkStyles)) {
+                append("GitHub")
             }
-            append("  ")
-            withLink(LinkAnnotation.Url("https://auris.shehriyar.ink", linkStyles)) {
-                append("Website")
-            }
-            append("\n~YouTube Music & Listen Together Backend")
+            append("\nFork of Auris and BitChord · GPL-3.0")
         },
         style = MaterialTheme.typography.labelSmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -711,7 +707,7 @@ internal fun AccountCard(
 
 // ---- Building blocks --------------------------------------------------------
 
-internal const val COMMUNITY_DISCORD_URL = "https://discord.gg/8VnWqcuzqg"
+internal const val COMMUNITY_DISCORD_URL = "https://github.com/harshit-nimje/Nchord"
 internal const val COMMUNITY_REDDIT_URL = "https://reddit.com/r/BitChordNext"
 
 internal fun openCommunityLink(context: Context, url: String) {
