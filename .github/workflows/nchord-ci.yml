@@ -88,6 +88,20 @@ jobs:
           sed -i -E "s|versionCode = [0-9]+|versionCode = ${CI_CODE}|; s|versionName = \"[^\"]*\"|versionName = \"${BASE_NAME}-ci.${GITHUB_RUN_NUMBER}\"|" app/build.gradle.kts
           grep -n 'versionCode\|versionName' app/build.gradle.kts | head -2
 
+      # A tag release carries its own version: the updater compares the tag with versionName,
+      # and its versionCode has to sit above the CI builds (100000 + run number).
+      - name: Stamp release version from tag
+        if: steps.meta.outputs.release_tag != 'ci'
+        env:
+          TAG: ${{ steps.meta.outputs.release_tag }}
+        run: |
+          V="${TAG#v}"
+          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Tag must look like v2.3.0"; exit 1; }
+          IFS=. read -r A B C <<< "$V"
+          CODE=$((1000000 + A*10000 + B*100 + C))
+          sed -i -E "s|versionCode = [0-9]+|versionCode = ${CODE}|; s|versionName = \"[^\"]*\"|versionName = \"${V}\"|" app/build.gradle.kts
+          grep -n 'versionCode\|versionName' app/build.gradle.kts | head -2
+
       - name: Prepare .env configuration
         env:
           OPT_LASTFM_KEY: ${{ secrets.LASTFM_API_KEY }}
