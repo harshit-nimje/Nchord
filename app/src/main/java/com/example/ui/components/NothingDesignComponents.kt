@@ -116,6 +116,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import coil.size.Precision
@@ -563,7 +564,6 @@ fun NothingCleanHeader(
             maxLines = 1,
             style = MaterialTheme.typography.displaySmall.copy(fontSize = 26.sp),
             color = MaterialTheme.colorScheme.onBackground,
-            maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
     }

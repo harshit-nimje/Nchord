@@ -801,11 +801,6 @@ class NothingMusicRepository(
     }
 
     suspend fun fetchAlbumPage(seedTrack: TrackItem): CollectionPageState {
-        if (effectiveAttempt == 0) {
-            kotlinx.coroutines.withContext(Dispatchers.IO) {
-                com.example.data.remote.PlaybackSources.lossless("${track.title} ${track.artist}", track.durationMs)
-            }?.let { return it }
-        }
         val settings = prefsStore.glyphSettingsFlow.first()
         return FullStreamEngine.fetchAlbumCollection(seedTrack, settings.audioQualityTier)
     }
