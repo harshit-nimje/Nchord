@@ -146,7 +146,26 @@ data class SpotifyPlaybackStateDto(
     @Json(name = "item") val item: SpotifyTrackDto? = null
 )
 
+@JsonClass(generateAdapter = true)
+data class SpotifyPagingArtistsDto(
+    @Json(name = "items") val items: List<SpotifyArtistSimpleDto> = emptyList()
+)
+
+data class SpotifyLive(
+    val nowPlaying: String? = null,
+    val device: String? = null,
+    val topArtists: List<String> = emptyList(),
+    val topTracks: List<String> = emptyList(),
+    val recent: List<String> = emptyList()
+)
+
 interface SpotifyWebApi {
+    @GET("v1/me/top/artists?limit=5&time_range=short_term")
+    suspend fun getTopArtists(@Header("Authorization") bearer: String): SpotifyPagingArtistsDto
+
+    @GET("v1/me/player/recently-played?limit=8")
+    suspend fun getRecentlyPlayed(@Header("Authorization") bearer: String): SpotifyPagingSavedTracksDto
+
     @GET("v1/me")
     suspend fun getCurrentProfile(
         @Header("Authorization") bearer: String

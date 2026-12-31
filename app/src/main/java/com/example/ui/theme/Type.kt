@@ -40,45 +40,13 @@ val MonoFontFamily = FontFamily(
     Font(R.font.space_mono, FontWeight.Bold)
 )
 
-// Crisp geometric sans-serif with explicit variable weight axis (300..700)
-@OptIn(ExperimentalTextApi::class)
-val GroteskFontFamily: FontFamily = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-    FontFamily(
-        Font(
-            resId = R.font.space_grotesk,
-            weight = FontWeight.Light,
-            variationSettings = FontVariation.Settings(FontVariation.weight(320))
-        ),
-        Font(
-            resId = R.font.space_grotesk,
-            weight = FontWeight.Normal,
-            variationSettings = FontVariation.Settings(FontVariation.weight(400))
-        ),
-        Font(
-            resId = R.font.space_grotesk,
-            weight = FontWeight.Medium,
-            variationSettings = FontVariation.Settings(FontVariation.weight(520))
-        ),
-        Font(
-            resId = R.font.space_grotesk,
-            weight = FontWeight.SemiBold,
-            variationSettings = FontVariation.Settings(FontVariation.weight(610))
-        ),
-        Font(
-            resId = R.font.space_grotesk,
-            weight = FontWeight.Bold,
-            variationSettings = FontVariation.Settings(FontVariation.weight(700))
-        )
-    )
-} else {
-    FontFamily(
-        Font(R.font.space_grotesk, FontWeight.Light),
-        Font(R.font.space_grotesk, FontWeight.Normal),
-        Font(R.font.space_grotesk, FontWeight.Medium),
-        Font(R.font.space_grotesk, FontWeight.SemiBold),
-        Font(R.font.space_grotesk, FontWeight.Bold)
-    )
-}
+// Geist — the app's normal face. The dot-matrix face (NdotFontFamily) stays for numerals.
+val GeistFontFamily: FontFamily = FontFamily(
+    Font(R.font.geist_regular, FontWeight.Normal),
+    Font(R.font.geist_medium, FontWeight.Medium),
+    Font(R.font.geist_semibold, FontWeight.SemiBold),
+    Font(R.font.geist_bold, FontWeight.Bold),
+)
 
 // Wide-axis variable geometric sans (Outfit 280..900) for dramatic on-the-spot lyric thickening
 @OptIn(ExperimentalTextApi::class)
@@ -121,7 +89,7 @@ val LyricsFontFamily: FontFamily = if (Build.VERSION.SDK_INT >= Build.VERSION_CO
         )
     )
 } else {
-    GroteskFontFamily
+    GeistFontFamily
 }
 
 private val CleanPlatformTextStyle = PlatformTextStyle(includeFontPadding = true)
@@ -152,7 +120,7 @@ val Typography = Typography(
         platformStyle = CleanPlatformTextStyle
     ),
     headlineLarge = TextStyle(
-        fontFamily = GroteskFontFamily,
+        fontFamily = GeistFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 24.sp,
         lineHeight = 31.sp,
@@ -160,7 +128,7 @@ val Typography = Typography(
         platformStyle = CleanPlatformTextStyle
     ),
     headlineMedium = TextStyle(
-        fontFamily = GroteskFontFamily,
+        fontFamily = GeistFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 21.sp,
         lineHeight = 28.sp,
@@ -168,7 +136,7 @@ val Typography = Typography(
         platformStyle = CleanPlatformTextStyle
     ),
     headlineSmall = TextStyle(
-        fontFamily = GroteskFontFamily,
+        fontFamily = GeistFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 18.sp,
         lineHeight = 24.sp,
@@ -176,7 +144,7 @@ val Typography = Typography(
         platformStyle = CleanPlatformTextStyle
     ),
     titleLarge = TextStyle(
-        fontFamily = GroteskFontFamily,
+        fontFamily = GeistFontFamily,
         fontWeight = FontWeight.Bold,
         fontSize = 17.sp,
         lineHeight = 24.sp,
@@ -184,7 +152,7 @@ val Typography = Typography(
         platformStyle = CleanPlatformTextStyle
     ),
     titleMedium = TextStyle(
-        fontFamily = GroteskFontFamily,
+        fontFamily = GeistFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 15.sp,
         lineHeight = 22.sp,
@@ -192,7 +160,7 @@ val Typography = Typography(
         platformStyle = CleanPlatformTextStyle
     ),
     titleSmall = TextStyle(
-        fontFamily = GroteskFontFamily,
+        fontFamily = GeistFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 13.sp,
         lineHeight = 19.sp,
@@ -200,7 +168,7 @@ val Typography = Typography(
         platformStyle = CleanPlatformTextStyle
     ),
     bodyLarge = TextStyle(
-        fontFamily = GroteskFontFamily,
+        fontFamily = GeistFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 15.sp,
         lineHeight = 23.sp,
@@ -208,7 +176,7 @@ val Typography = Typography(
         platformStyle = CleanPlatformTextStyle
     ),
     bodyMedium = TextStyle(
-        fontFamily = GroteskFontFamily,
+        fontFamily = GeistFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 13.sp,
         lineHeight = 20.sp,
@@ -216,7 +184,7 @@ val Typography = Typography(
         platformStyle = CleanPlatformTextStyle
     ),
     bodySmall = TextStyle(
-        fontFamily = GroteskFontFamily,
+        fontFamily = GeistFontFamily,
         fontWeight = FontWeight.Normal,
         fontSize = 12.sp,
         lineHeight = 18.sp,
@@ -224,7 +192,7 @@ val Typography = Typography(
         platformStyle = CleanPlatformTextStyle
     ),
     labelLarge = TextStyle(
-        fontFamily = GroteskFontFamily,
+        fontFamily = GeistFontFamily,
         fontWeight = FontWeight.Medium,
         fontSize = 13.sp,
         lineHeight = 18.sp,

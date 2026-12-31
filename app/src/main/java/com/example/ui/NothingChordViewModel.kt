@@ -2557,4 +2557,6 @@ class NothingChordViewModel(
                 }
             }
     }
+
+    suspend fun spotifyLive() = repository.spotifyLive()
 }

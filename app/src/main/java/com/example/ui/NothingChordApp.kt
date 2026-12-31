@@ -1273,7 +1273,8 @@ private fun AnimatedTabContent(
             )
 
             // Studio Tab: Minimal Nothing OS Acoustic Atelier & Telemetry (No Playback Speed Controls)
-            NothingTab.SOURCES -> InsightsScreen(
+            NothingTab.SOURCES -> com.example.ui.screens.StudioScreen(
+                loadSpotify = viewModel::spotifyLive,
                 snapshot = insightsSnapshot,
                 scrobblerState = scrobblerState,
                 spotifyProfile = uiState.spotifyProfile,

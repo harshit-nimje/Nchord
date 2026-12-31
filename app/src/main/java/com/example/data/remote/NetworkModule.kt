@@ -26,7 +26,7 @@ object NetworkModule {
     const val SPOTIFY_SCOPES =
         "user-read-private user-read-email user-library-read " +
             "playlist-read-private playlist-read-collaborative " +
-            "user-top-read user-read-playback-state user-modify-playback-state"
+            "user-top-read user-read-recently-played user-read-playback-state user-modify-playback-state"
 
     private const val HTTP_DISK_CACHE_BYTES = 32L * 1024L * 1024L // 32 MB
     private const val ARTWORK_DISK_CACHE_BYTES = 64L * 1024L * 1024L // 64 MB

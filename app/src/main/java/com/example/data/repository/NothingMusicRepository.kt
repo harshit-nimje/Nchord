@@ -237,6 +237,24 @@ class NothingMusicRepository(
         }
     }
 
+    /** Live account stats; each call fails on its own so one missing scope doesn't blank the rest. */
+    suspend fun spotifyLive(): com.example.data.remote.SpotifyLive? {
+        val bearer = getValidSpotifyBearer() ?: return null
+        suspend fun <T> safe(block: suspend () -> T): T? = try { block() }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { null }
+        fun label(t: com.example.data.remote.SpotifyTrackDto) =
+            listOfNotNull(t.name, t.artists?.firstOrNull()?.name).joinToString(" · ")
+        val state = safe { spotifyWebApi.getPlaybackState(bearer).body() }
+        return com.example.data.remote.SpotifyLive(
+            nowPlaying = state?.takeIf { it.isPlaying == true }?.item?.let(::label),
+            device = state?.device?.name,
+            topArtists = safe { spotifyWebApi.getTopArtists(bearer).items.map { it.name } }.orEmpty(),
+            topTracks = safe { spotifyWebApi.getTopTracks(bearer, 5).items.map(::label) }.orEmpty(),
+            recent = safe { spotifyWebApi.getRecentlyPlayed(bearer).items.mapNotNull { it.track?.let(::label) } }.orEmpty()
+        )
+    }
+
     private suspend fun getValidSpotifyBearer(): String? {
         val (access, refresh, expiresAt) = prefsStore.getSpotifyTokenTuple()
         if (access.isNullOrBlank()) return null
