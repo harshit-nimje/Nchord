@@ -707,8 +707,6 @@ internal fun AccountCard(
 
 // ---- Building blocks --------------------------------------------------------
 
-internal const val COMMUNITY_DISCORD_URL = "https://github.com/harshit-nimje/Nchord"
-internal const val COMMUNITY_REDDIT_URL = "https://reddit.com/r/BitChordNext"
 
 internal fun openCommunityLink(context: Context, url: String) {
     runCatching {
