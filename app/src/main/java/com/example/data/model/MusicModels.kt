@@ -349,5 +349,7 @@ data class GlyphSettings(
     val playerTheme: PlayerThemeMode = PlayerThemeMode.AURA_GLOW,
     val karaokeSingEnabled: Boolean = false,
     val endlessFlowEnabled: Boolean = false,
+    val spatialEnabled: Boolean = false,
+    val loudnessEnabled: Boolean = false,
     val favoriteArtists: List<String> = emptyList()
 )

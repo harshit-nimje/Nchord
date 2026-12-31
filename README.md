@@ -45,7 +45,7 @@ This creates **`nchord-upload-key.jks`** (4096-bit RSA PKCS12, `alias = upload`,
 | `LASTFM_API_KEY` | Optional | Last.fm API key (only if using Last.fm scrobbling) |
 | `LASTFM_SHARED_SECRET` | Optional | Last.fm shared secret |
 
-> **Note if you pushed to GitHub before adding the 3 secrets:** The first push still succeeds using a temporary fallback key so CI never breaks out of the box, and once you add the 3 permanent secrets above you can open **Actions → Build APK & Publish Release → Run workflow** (`release_tag = v1.0.0`, `publish_release = true`) to re-sign and overwrite `v1.0.0` with your permanent certificate! All future upgrades (`v1.0.1`, `v1.1.0`, etc.) strictly enforce `RELEASE_KEYSTORE_BASE64` so you can never accidentally publish a key-mismatched update.
+> **Note if you pushed to GitHub before adding the 3 secrets:** The first push still succeeds using a temporary fallback key so CI never breaks out of the box, and once you add the 3 permanent secrets above you can open **Actions → NChord CI · Build, Test & Release → Run workflow** (`release_tag = v1.0.0`, `publish_release = true`) to re-sign and overwrite `v1.0.0` with your permanent certificate! All future upgrades (`v1.0.1`, `v1.1.0`, etc.) strictly enforce `RELEASE_KEYSTORE_BASE64` so you can never accidentally publish a key-mismatched update.
 
 ### Step 3 — Publishing Future Releases (`v1.1.0`, etc.)
 1. Increment `versionCode` (e.g., `1` → `2`) and `versionName` (e.g., `"1.0"` → `"1.1"`) in `app/build.gradle.kts` (Android requires `versionCode` to increase on every update).

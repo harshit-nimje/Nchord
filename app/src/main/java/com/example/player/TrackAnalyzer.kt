@@ -7,6 +7,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.util.Log
 import androidx.core.net.toUri
+import com.example.audio.LoudnessMeter
 import com.example.domain.BeatAnalyzer
 import com.example.domain.BeatMap
 import java.io.File
@@ -85,6 +86,9 @@ internal class TrackAnalyzer(private val context: Context, private val scope: Co
             val info = MediaCodec.BufferInfo()
             var inputDone = false
             var nextPublishUs = 8_000_000L
+            // RMS over the decoded samples: what the loudness stage levels the track to.
+            var sumSquares = 0.0
+            var sampleCount = 0L
             while (true) {
                 ensureActive()
                 if (!inputDone) {
@@ -117,14 +121,20 @@ internal class TrackAnalyzer(private val context: Context, private val scope: Co
                         while (samples.remaining() >= channels) {
                             var mono = 0f
                             repeat(channels) { mono += samples.get() }
-                            sink.add(mono / channels)
+                            val sample = mono / channels
+                            sink.add(sample)
+                            sumSquares += (sample * sample).toDouble()
+                            sampleCount++
                         }
                     } else {
                         val samples = buffer.asShortBuffer()
                         while (samples.remaining() >= channels) {
                             var mono = 0f
                             repeat(channels) { mono += samples.get() / 32768f }
-                            sink.add(mono / channels)
+                            val sample = mono / channels
+                            sink.add(sample)
+                            sumSquares += (sample * sample).toDouble()
+                            sampleCount++
                         }
                     }
                     decoder.releaseOutputBuffer(out, false)
@@ -136,7 +146,16 @@ internal class TrackAnalyzer(private val context: Context, private val scope: Co
                         current = map
                         if (end) synchronized(done) { done[trackKey] = map }
                     }
-                    if (end) return
+                    if (end) {
+                        if (sampleCount > 0L) {
+                            val rms = kotlin.math.sqrt(sumSquares / sampleCount)
+                            LoudnessMeter.put(
+                                trackKey,
+                                (20.0 * kotlin.math.log10(rms.coerceAtLeast(1e-6))).toFloat(),
+                            )
+                        }
+                        return
+                    }
                 }
             }
         } finally {

@@ -12,6 +12,9 @@ Ported from Auris v3.3 (package rewritten to com.example.audio, imports adjusted
   app/src/main/java/com/example/audio/FloatAudioProcessor.kt <- playback/audio/FloatAudioProcessor.kt (interface only)
   app/src/main/java/com/example/audio/EqualizerCurve.kt      <- shared/playback/EqualizerCurve.kt
   app/src/main/java/com/example/audio/EqualizerProcessor.kt  <- playback/EqualizerProcessor.kt
+  app/src/main/java/com/example/audio/SpatialAudioProcessor.kt <- playback/SpatialAudioProcessor.kt
+  app/src/main/java/com/example/audio/LoudnessProcessor.kt   <- playback/LoudnessProcessor.kt
+  app/src/main/java/com/example/audio/AudioFidelity.kt       <- playback/audio/AudioFidelity.kt
 
   app/src/main/java/com/example/player/NothingAudioEngine.kt
       rewritten from android.media.MediaPlayer to Media3 ExoPlayer, with the

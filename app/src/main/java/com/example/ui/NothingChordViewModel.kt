@@ -316,6 +316,8 @@ class NothingChordViewModel(
         viewModelScope.launch {
             repository.glyphSettingsFlow.collect {
                 audioEngine.fadeMs = if (it.automixEnabled) it.automixCrossfadeDurationSec * 1000L else 0L
+                AudioDsp.applySpatial(it.spatialEnabled)
+                AudioDsp.applyLoudness(it.loudnessEnabled)
             }
         }
         audioEngine.onStreamError = { failedTrack ->
@@ -2447,6 +2449,18 @@ class NothingChordViewModel(
         triggerHaptic()
         emitFeedback(if (enabled) "Endless FLOW Station On" else "FLOW Off")
         viewModelScope.launch { repository.setEndlessFlowEnabled(enabled) }
+    }
+
+    fun setSpatialEnabled(enabled: Boolean) {
+        triggerHaptic()
+        AudioDsp.applySpatial(enabled)
+        viewModelScope.launch { repository.setSpatialEnabled(enabled) }
+    }
+
+    fun setLoudnessEnabled(enabled: Boolean) {
+        triggerHaptic()
+        AudioDsp.applyLoudness(enabled)
+        viewModelScope.launch { repository.setLoudnessEnabled(enabled) }
     }
 
     fun setEqEnabled(enabled: Boolean) {

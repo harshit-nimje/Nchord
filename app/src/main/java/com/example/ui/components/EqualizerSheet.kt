@@ -24,9 +24,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.example.audio.AudioDsp
+import com.example.audio.OutputRoute
 import kotlin.math.roundToInt
 
 /** One gain per manual band, in the same order as com.example.audio.EqLayout.MANUAL_BANDS_HZ. */
@@ -44,6 +47,9 @@ fun EqualizerSheet(
     onOpenSystemEq: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val fidelity = AudioDsp.fidelity(OutputRoute.kindOf(context))
+
     Dialog(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -66,6 +72,12 @@ fun EqualizerSheet(
                 )
                 Switch(checked = enabled, onCheckedChange = onToggle)
             }
+
+            Text(
+                text = "Fidelity ${fidelity.score} · ${fidelity.grade}",
+                style = MaterialTheme.typography.labelMedium,
+                color = Color.White.copy(alpha = 0.7f),
+            )
 
             bands.forEachIndexed { index, gain ->
                 // Drag locally; the ViewModel is told on every change and persists after a pause.
