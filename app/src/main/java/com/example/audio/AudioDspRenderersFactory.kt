@@ -14,7 +14,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 @UnstableApi
 class AudioDspRenderersFactory(
     context: Context,
-    private val processors: Array<AudioProcessor>,
+    private vararg val processors: AudioProcessor,
 ) : DefaultRenderersFactory(context) {
 
     override fun buildAudioSink(
@@ -24,6 +24,6 @@ class AudioDspRenderersFactory(
     ): AudioSink = DefaultAudioSink.Builder(context)
         .setEnableFloatOutput(enableFloatOutput)
         .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
-        .setAudioProcessors(processors)
+        .setAudioProcessors(arrayOf(*processors))
         .build()
 }
