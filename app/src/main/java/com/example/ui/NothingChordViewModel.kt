@@ -2546,7 +2546,7 @@ class NothingChordViewModel(
     fun swipe(card: PreviewCard, liked: Boolean?) {
         triggerHaptic()
         val restore = model.checkpoint()
-        val save = liked == true && card.track.id !in savedTrackIds.value
+        val save = liked == true && glyphSettings.value.swipeRightAddsToLiked && card.track.id !in savedTrackIds.value
         undos.addLast(Undo(card, restore, save))
         if (undos.size > 20) undos.removeFirst()
         model.judge(card.track, liked, hour())
@@ -2686,6 +2686,11 @@ class NothingChordViewModel(
         triggerHaptic()
         emitFeedback(if (enabled) "Endless FLOW Station On" else "FLOW Off")
         viewModelScope.launch { repository.setEndlessFlowEnabled(enabled) }
+    }
+
+    fun setSwipeRightAddsToLiked(enabled: Boolean) {
+        triggerHaptic()
+        viewModelScope.launch { repository.setSwipeRightAddsToLiked(enabled) }
     }
 
     fun setSpatialEnabled(enabled: Boolean) {

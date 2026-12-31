@@ -43,6 +43,7 @@ class NothingPreferencesStore(private val context: Context) {
         val ENDLESS_FLOW_ENABLED = booleanPreferencesKey("endless_flow_enabled")
         val SPATIAL_ENABLED = booleanPreferencesKey("spatial_enabled")
         val LOUDNESS_ENABLED = booleanPreferencesKey("loudness_enabled")
+        val SWIPE_RIGHT_ADDS_TO_LIKED = booleanPreferencesKey("swipe_right_adds_to_liked")
         val EQ_ENABLED = booleanPreferencesKey("eq_enabled")
         val EQ_BANDS = stringPreferencesKey("eq_bands_csv")
         val UNPLAYABLE_TRACK_IDS = stringPreferencesKey("unplayable_track_ids_csv")
@@ -104,7 +105,8 @@ class NothingPreferencesStore(private val context: Context) {
             karaokeSingEnabled = prefs[Keys.KARAOKE_SING_ENABLED] ?: false,
             endlessFlowEnabled = prefs[Keys.ENDLESS_FLOW_ENABLED] ?: false,
             spatialEnabled = prefs[Keys.SPATIAL_ENABLED] ?: false,
-            loudnessEnabled = prefs[Keys.LOUDNESS_ENABLED] ?: false
+            loudnessEnabled = prefs[Keys.LOUDNESS_ENABLED] ?: false,
+            swipeRightAddsToLiked = prefs[Keys.SWIPE_RIGHT_ADDS_TO_LIKED] ?: true
         )
     }
 
@@ -221,6 +223,10 @@ class NothingPreferencesStore(private val context: Context) {
 
     suspend fun setLoudnessEnabled(enabled: Boolean) {
         context.nothingDataStore.edit { it[Keys.LOUDNESS_ENABLED] = enabled }
+    }
+
+    suspend fun setSwipeRightAddsToLiked(enabled: Boolean) {
+        context.nothingDataStore.edit { it[Keys.SWIPE_RIGHT_ADDS_TO_LIKED] = enabled }
     }
 
     suspend fun setEqEnabled(enabled: Boolean) {

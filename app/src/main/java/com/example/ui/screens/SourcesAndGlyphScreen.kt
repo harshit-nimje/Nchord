@@ -126,6 +126,7 @@ fun SourcesAndGlyphScreen(
     onToggleEndlessFlow: (Boolean) -> Unit = {},
     onToggleSpatial: (Boolean) -> Unit = {},
     onToggleLoudness: (Boolean) -> Unit = {},
+    onToggleSwipeRightAddsToLiked: (Boolean) -> Unit = {},
     onChangeAutomixCrossfade: (Int) -> Unit = {},
     onToggleHaptics: (Boolean) -> Unit,
     onReopenOnboarding: () -> Unit,
@@ -1035,6 +1036,14 @@ fun SourcesAndGlyphScreen(
                     checked = settings.endlessFlowEnabled,
                     onCheckedChange = onToggleEndlessFlow,
                     tag = "switch_endless_flow"
+                )
+
+                CleanPreferenceRow(
+                    title = "Like on swipe right",
+                    subtitle = "Adds a song to Liked when you swipe right. Turn off to only teach your taste",
+                    checked = settings.swipeRightAddsToLiked,
+                    onCheckedChange = onToggleSwipeRightAddsToLiked,
+                    tag = "switch_swipe_right_liked"
                 )
 
                 CleanPreferenceRow(

@@ -346,5 +346,6 @@ data class GlyphSettings(
     val endlessFlowEnabled: Boolean = false,
     val spatialEnabled: Boolean = false,
     val loudnessEnabled: Boolean = false,
+    val swipeRightAddsToLiked: Boolean = true,
     val favoriteArtists: List<String> = emptyList()
 )
