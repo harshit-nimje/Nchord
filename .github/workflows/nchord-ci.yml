@@ -1,4 +1,4 @@
-name: Build APK & Publish Release
+name: NChord CI · Build, Test & Release
 
 on:
   push:
@@ -30,7 +30,7 @@ concurrency:
 
 jobs:
   build-and-release:
-    name: Test, Build APK & Release
+    name: NChord · Build & Release APK
     runs-on: ubuntu-latest
     timeout-minutes: 20
 

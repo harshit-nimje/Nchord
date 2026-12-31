@@ -74,6 +74,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
 import com.example.R
@@ -126,6 +127,8 @@ fun SourcesAndGlyphScreen(
     onChangeAutomixCrossfade: (Int) -> Unit = {},
     onToggleHaptics: (Boolean) -> Unit,
     onReopenOnboarding: () -> Unit,
+    updateStatus: String? = null,
+    onCheckForUpdate: () -> Unit = {},
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -1031,6 +1034,14 @@ fun SourcesAndGlyphScreen(
                     tag = "switch_haptics"
                 )
 
+                ActionPreferenceRow(
+                    title = "Check for updates",
+                    subtitle = updateStatus ?: "Downloads the latest release from GitHub",
+                    actionLabel = "Check",
+                    onAction = onCheckForUpdate,
+                    tag = "check_update_row"
+                )
+
                 TextButton(
                     onClick = onReopenOnboarding,
                     modifier = Modifier
@@ -1280,5 +1291,36 @@ private fun CleanPreferenceRow(
             ),
             modifier = Modifier.testTag(tag)
         )
+    }
+}
+
+@Composable
+private fun ActionPreferenceRow(
+    title: String,
+    subtitle: String,
+    actionLabel: String,
+    onAction: () -> Unit,
+    tag: String
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 16.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onBackground
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        TextButton(onClick = onAction, modifier = Modifier.testTag(tag)) {
+            Text(actionLabel)
+        }
     }
 }

@@ -63,6 +63,8 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -91,6 +93,8 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
+import com.example.BuildConfig
+import com.example.data.update.UpdateChecker
 import com.example.data.model.GlyphSettings
 import com.example.data.model.InsightsSnapshot
 import com.example.data.model.RecentGridTile
@@ -192,6 +196,28 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
 
     var editingPlaylistIdFromSheet by remember { mutableStateOf<String?>(null) }
     var showEqSheet by remember { mutableStateOf(false) }
+    var updateStatus by remember { mutableStateOf<String?>(null) }
+    val updateScope = rememberCoroutineScope()
+    val checkForUpdate: () -> Unit = {
+        updateScope.launch {
+            updateStatus = "Checking…"
+            val info = UpdateChecker.latest()
+            if (info == null) {
+                updateStatus = "Couldn't reach GitHub"
+            } else if (!UpdateChecker.isNewer(info.version, BuildConfig.VERSION_NAME)) {
+                updateStatus = "Up to date · v${BuildConfig.VERSION_NAME}"
+            } else {
+                updateStatus = "Downloading v${info.version}…"
+                val apk = UpdateChecker.download(context, info)
+                if (apk == null) {
+                    updateStatus = "Download failed"
+                } else {
+                    updateStatus = "Installer opened for v${info.version}"
+                    UpdateChecker.install(context, apk)
+                }
+            }
+        }
+    }
     var playerDismissedBySwipe by remember { mutableStateOf(false) }
 
     LaunchedEffect(uiState.isFullPlayerOpen) {
@@ -742,6 +768,8 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
                             onChangeAutomixCrossfade = { viewModel.setAutomixCrossfadeDuration(it) },
                             onToggleHaptics = { viewModel.setTactileHaptics(it) },
                             onReopenOnboarding = { viewModel.reopenOnboardingGuide() },
+                            updateStatus = updateStatus,
+                            onCheckForUpdate = checkForUpdate,
                             onBack = { viewModel.setAccountPageOpen(false) },
                             modifier = Modifier
                                 .fillMaxSize()
