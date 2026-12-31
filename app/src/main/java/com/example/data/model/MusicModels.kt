@@ -44,10 +44,10 @@ enum class AudioQualityTier(
     ),
     LOSSLESS_LDAC(
         id = "LOSSLESS_LDAC",
-        title = "Hi-Res Lossless • LDAC Best",
-        shortBadge = "LOSSLESS LDAC",
-        bitrateSummary = "Up to 24-bit/96kHz FLAC • 990 kbps",
-        technicalDetail = "BitChord lossless FLAC engine + Hi-Res LDAC / USB DAC path"
+        title = "Lossless • FLAC",
+        shortBadge = "LOSSLESS",
+        bitrateSummary = "FLAC, measured from the file header",
+        technicalDetail = "Lossless FLAC probe; the Bluetooth codec (LDAC / LHDC / aptX) is chosen by the system and is the output path, not the source"
     );
 
     companion object {

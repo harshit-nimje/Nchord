@@ -1156,21 +1156,32 @@ object FullStreamEngine {
             val directFlacUrl = "$MONOCHROME_TRACKS_BASE/track/$idVal"
             val verifyReq = Request.Builder()
                 .url(directFlacUrl)
-                .header("Range", "bytes=0-63")
+                .header("Range", "bytes=0-4095")
                 .header("Origin", "https://monochrome.st")
                 .header("Referer", "https://monochrome.st/")
                 .header("User-Agent", browserUa)
                 .build()
             NetworkModule.losslessProbeClient.newCall(verifyReq).execute().use { vResp ->
                 if (vResp.code == 200 || vResp.code == 206) {
+                    // Read the file's own STREAMINFO instead of assuming 16/44.1: a lossless
+                    // badge that is not measured is the one thing this app must never show.
+                    val info = FlacHeader.parse(vResp.body?.bytes() ?: ByteArray(0)) ?: return null
+                    val seconds = if (info.totalSamples > 0) {
+                        info.totalSamples.toDouble() / info.sampleRateHz
+                    } else 0.0
+                    val totalBytes = vResp.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull()
+                    val kbps = if (totalBytes != null && seconds > 0.0) {
+                        (totalBytes * 8.0 / seconds / 1000.0).toInt()
+                    } else 0
                     return ResolvedStreamResult(
                         url = directFlacUrl,
-                        durationMs = durationMs.coerceAtLeast(60_000L),
-                        codecLabel = "FLAC 16-bit / 44.1kHz",
+                        durationMs = (seconds * 1000.0).toLong().takeIf { it >= 30_000L }
+                            ?: durationMs.coerceAtLeast(60_000L),
+                        codecLabel = "FLAC ${info.bitsPerSample}-bit / ${FlacHeader.rateLabel(info.sampleRateHz)}",
                         containerLabel = "FLAC Lossless",
-                        bitrateKbps = 990,
-                        sampleRateHz = 44_100,
-                        bitDepth = 16,
+                        bitrateKbps = kbps,
+                        sampleRateHz = info.sampleRateHz,
+                        bitDepth = info.bitsPerSample,
                         sourceType = AudioSourceType.LOSSLESS_FLAC,
                         requestHeaders = mapOf(
                             "Origin" to "https://monochrome.st",
