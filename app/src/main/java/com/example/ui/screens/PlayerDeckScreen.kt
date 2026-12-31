@@ -1248,6 +1248,16 @@ fun FullScreenNothingPlayer(
 
                         Spacer(modifier = Modifier.height(10.dp))
 
+                        // The line being sung right now, in the gap above the progress bar.
+                        ActiveLyricLine(
+                            lyrics = uiState.lyrics,
+                            offsetMs = uiState.lyricsOffsetMs,
+                            fallbackAudioState = audioState,
+                            liveAudioStateFlow = liveAudioStateFlow
+                        )
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
                         PlayerScrubberAndTimecodeSection(
                             trackId = track.id,
                             fallbackAudioState = audioState,
@@ -1519,6 +1529,43 @@ private fun LiveSyncedLyricsPane(
         onSeekLine = onSeekLine,
         onAdjustOffset = onAdjustOffset,
         onResetOffset = onResetOffset
+    )
+}
+
+/**
+ * One line: whatever the synced lyrics say is being sung at this moment. Nothing when the
+ * lyrics are unsynced, missing, or the track has none.
+ */
+@Composable
+private fun ActiveLyricLine(
+    lyrics: List<LyricLine>,
+    offsetMs: Long,
+    fallbackAudioState: AudioEngineState,
+    liveAudioStateFlow: StateFlow<AudioEngineState>?
+) {
+    if (lyrics.isEmpty() || !lyrics.first().isSynced) return
+    val audio = if (liveAudioStateFlow != null) {
+        val live by liveAudioStateFlow.collectAsStateWithLifecycle()
+        live
+    } else {
+        fallbackAudioState
+    }
+    val positionMs = rememberLivePlaybackPositionMs(audioState = audio, active = true)
+    val effective = (positionMs + offsetMs + 150L).coerceAtLeast(0L)
+    val index = lyrics.indexOfLast { it.timestampMs <= effective }.coerceAtLeast(0)
+    val line = lyrics.getOrNull(index) ?: return
+    Text(
+        text = line.text,
+        style = MaterialTheme.typography.titleMedium.copy(
+            fontFamily = LyricsFontFamily,
+            fontWeight = FontWeight.Medium
+        ),
+        color = MaterialTheme.colorScheme.onBackground,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("active_lyric_line")
     )
 }
 
