@@ -656,17 +656,18 @@ fun NdotCircularTimecode(
     dotSizeDp: Dp = 2.6.dp,
     modifier: Modifier = Modifier
 ) {
-    val charCols = text.sumOf { if (it == ':') 2 else 4 } - 1
-    val heightDp = dotSizeDp * 6.5f
-    val widthDp = dotSizeDp * (charCols.coerceAtLeast(1) * 1.35f)
+    // Grid columns the text actually draws: 3 per digit + 1 gap, 1 per colon + 1 gap.
+    val totalCols = text.sumOf { if (it == ':') 2 else 4 }
+    val stepDp = dotSizeDp * 1.3f
 
     Canvas(
         modifier = modifier
-            .width(widthDp)
-            .height(heightDp)
+            .width(stepDp * totalCols.coerceAtLeast(1))
+            .height(stepDp * 5f)
     ) {
         val step = size.height / 5f
-        val radius = step * 0.34f
+        // Nearly touching dots, the way Nothing's dot matrix sets them.
+        val radius = step * 0.46f
         var cursorCol = 0f
 
         for (ch in text) {

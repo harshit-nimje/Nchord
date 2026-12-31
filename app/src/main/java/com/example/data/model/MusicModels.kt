@@ -310,11 +310,6 @@ enum class PlayerThemeMode(
         title = "Aura Glow",
         subtitle = "Auris / Apple Music style • Vibrant dynamic album art halo & frosted glass"
     ),
-    CLASSIPOD(
-        id = "classipod",
-        title = "Classipod",
-        subtitle = "Retro iPod Classic click-wheel • Tactile haptics, CoverFlow & LCD header"
-    ),
     NOTHING_MATRIX(
         id = "nothing_matrix",
         title = "Nothing Matrix",
@@ -323,7 +318,7 @@ enum class PlayerThemeMode(
 
     companion object {
         fun fromId(raw: String?): PlayerThemeMode {
-            return entries.firstOrNull { it.id.equals(raw, ignoreCase = true) } ?: AURA_GLOW
+            return entries.firstOrNull { it.id.equals(raw, ignoreCase = true) } ?: NOTHING_MATRIX
         }
     }
 }
@@ -346,7 +341,7 @@ data class GlyphSettings(
     val tactileHaptics: Boolean = true,
     val hideUnplayableSongs: Boolean = false,
     val displayRefreshPolicy: DisplayRefreshPolicy = DisplayRefreshPolicy.AUTO,
-    val playerTheme: PlayerThemeMode = PlayerThemeMode.AURA_GLOW,
+    val playerTheme: PlayerThemeMode = PlayerThemeMode.NOTHING_MATRIX,
     val karaokeSingEnabled: Boolean = false,
     val endlessFlowEnabled: Boolean = false,
     val spatialEnabled: Boolean = false,
