@@ -123,6 +123,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp as lerpText
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
@@ -1724,12 +1725,16 @@ private fun SyncedLyricsStage(
     val effectivePosMs = (currentPosMs + lyricsOffsetMs + 150L).coerceAtLeast(0L)
 
     val listState = rememberLazyListState()
-    val activeIdx by remember(lyrics, effectivePosMs, isTimeSynced) {
+    // Keyed on the lyrics, not on the position: re-creating the derived state every tick
+    // made the active line flip between old and new values while it was being lit.
+    val positionNow by rememberUpdatedState(effectivePosMs)
+    val activeIdxState = remember(lyrics, isTimeSynced) {
         derivedStateOf {
             if (!isTimeSynced) -1
-            else lyrics.indexOfLast { it.timestampMs <= effectivePosMs }.coerceAtLeast(0)
+            else lyrics.indexOfLast { it.timestampMs <= positionNow }.coerceAtLeast(0)
         }
     }
+    val activeIdx by activeIdxState
 
     LaunchedEffect(activeIdx, isTimeSynced) {
         if (isTimeSynced && activeIdx in lyrics.indices) {
@@ -1885,6 +1890,16 @@ private fun SyncedLyricsStage(
                         ),
                         label = "lyric_focus_scale"
                     )
+                    // One 0..1 value drives size, weight and colour, so a line grows into the
+                    // highlight instead of being swapped for a different Text (which read as a blink).
+                    val activation by animateFloatAsState(
+                        targetValue = if (isCurrent) 1f else 0f,
+                        animationSpec = spring(
+                            dampingRatio = Spring.DampingRatioNoBouncy,
+                            stiffness = Spring.StiffnessMediumLow
+                        ),
+                        label = "lyric_activation"
+                    )
 
                     Box(
                         modifier = Modifier
@@ -1906,55 +1921,43 @@ private fun SyncedLyricsStage(
                             )
                             .padding(vertical = 6.dp, horizontal = 8.dp)
                     ) {
-                        if (isCurrent) {
-                            val liveBoldAnnotated = buildAnnotatedString {
-                                // No real word timings: light the whole line, don't guess.
-                                val words = line.words.ifEmpty { listOf(LyricWord(line.text, line.timestampMs)) }
-                                words.forEachIndexed { wIdx, word ->
-                                    // effectivePosMs already runs 150 ms ahead; fade in over 100 ms.
-                                    val lit = if (line.words.isEmpty()) 1f else
-                                        ((effectivePosMs - word.startMs) / 100f).coerceIn(0f, 1f)
-                                    withStyle(
-                                        SpanStyle(
-                                            fontFamily = LyricsFontFamily,
-                                            fontWeight = FontWeight.Bold,
-                                            color = lerp(baseOnBg.copy(alpha = 0.34f), baseOnBg, lit),
-                                            shadow = if (lit > 0f) Shadow(
-                                                color = glowColor.copy(alpha = 0.5f * lit),
-                                                offset = Offset.Zero,
-                                                blurRadius = 22f
-                                            ) else null
-                                        )
-                                    ) {
-                                        append(word.text)
-                                    }
-                                    if (wIdx < words.lastIndex) append(" ")
-                                }
-                            }
-
-                            Text(
-                                text = liveBoldAnnotated,
-                                style = MaterialTheme.typography.headlineMedium.copy(
-                                    fontFamily = LyricsFontFamily,
-                                    fontSize = 27.sp,
-                                    lineHeight = 36.sp,
-                                    letterSpacing = (-0.3).sp
-                                ),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        } else {
-                            Text(
-                                text = line.text,
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontFamily = LyricsFontFamily,
-                                    fontWeight = if (isPast) FontWeight.Normal else FontWeight.Light,
-                                    fontSize = 22.sp,
-                                    lineHeight = 30.sp
-                                ),
-                                color = baseOnBg.copy(alpha = if (isPast) 0.42f else 0.38f),
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                        val words = remember(line) {
+                            line.words.ifEmpty { listOf(LyricWord(line.text, line.timestampMs)) }
                         }
+                        val restAlpha = if (isPast) 0.42f else 0.38f
+                        val styled = buildAnnotatedString {
+                            words.forEachIndexed { wIdx, word ->
+                                // effectivePosMs already runs 150 ms ahead; fade in over 100 ms.
+                                val lit = if (line.words.isEmpty()) 1f else
+                                    ((effectivePosMs - word.startMs) / 100f).coerceIn(0f, 1f)
+                                val litNow = lit * activation
+                                withStyle(
+                                    SpanStyle(
+                                        fontFamily = LyricsFontFamily,
+                                        fontWeight = if (activation > 0.5f) FontWeight.Bold else FontWeight.Normal,
+                                        color = lerp(baseOnBg.copy(alpha = restAlpha), baseOnBg, litNow),
+                                        shadow = if (litNow > 0f) Shadow(
+                                            color = glowColor.copy(alpha = 0.5f * litNow),
+                                            offset = Offset.Zero,
+                                            blurRadius = 22f
+                                        ) else null
+                                    )
+                                ) {
+                                    append(word.text)
+                                }
+                                if (wIdx < words.lastIndex) append(" ")
+                            }
+                        }
+                        Text(
+                            text = styled,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontFamily = LyricsFontFamily,
+                                fontSize = lerpText(22.sp, 27.sp, activation),
+                                lineHeight = lerpText(30.sp, 36.sp, activation),
+                                letterSpacing = (-0.3).sp * activation
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
                 }
             }

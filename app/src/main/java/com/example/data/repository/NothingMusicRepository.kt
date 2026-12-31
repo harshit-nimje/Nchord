@@ -166,6 +166,8 @@ class NothingMusicRepository(
         }
 
     val glyphSettingsFlow = prefsStore.glyphSettingsFlow
+    val eqEnabledFlow = prefsStore.eqEnabledFlow
+    val eqBandsFlow = prefsStore.eqBandsFlow
 
     val unplayableTrackIdsFlow: Flow<Set<String>> = prefsStore.unplayableTrackIdsFlow
 
@@ -1627,6 +1629,8 @@ class NothingMusicRepository(
     suspend fun setBitPerfectUsbDac(enabled: Boolean) = prefsStore.setBitPerfectUsbDac(enabled)
     suspend fun setPlaybackSpeed(speed: Float) = prefsStore.setPlaybackSpeed(speed)
     suspend fun setOledDarkMode(enabled: Boolean) = prefsStore.setOledDarkMode(enabled)
+    suspend fun setEqEnabled(enabled: Boolean) = prefsStore.setEqEnabled(enabled)
+    suspend fun setEqBands(bandsDb: List<Float>) = prefsStore.setEqBands(bandsDb)
     suspend fun setGlyphReactive(enabled: Boolean) = prefsStore.setGlyphReactive(enabled)
     suspend fun setAutomixEnabled(enabled: Boolean) = prefsStore.setAutomixEnabled(enabled)
     suspend fun setAutomixCrossfadeDuration(sec: Int) = prefsStore.setAutomixCrossfadeDuration(sec)

@@ -610,12 +610,12 @@ fun InsightsScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Equalizer,
-                            contentDescription = "Open System Equalizer",
+                            contentDescription = "Open Equaliser",
                             tint = onPrimaryText,
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
-                            text = "SYSTEM EQ",
+                            text = "EQUALISER",
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontFamily = MonoFontFamily,
                                 fontWeight = FontWeight.SemiBold,

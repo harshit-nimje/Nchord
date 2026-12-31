@@ -11,8 +11,20 @@ import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaMetadata
-import android.media.MediaPlayer
-import android.media.PlaybackParams
+import android.net.Uri
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.source.MediaSource
+import com.example.audio.AudioDsp
+import com.example.audio.AudioDspRenderersFactory
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
@@ -79,8 +91,8 @@ class NothingAudioEngine(private val context: Context) {
     private val audioManager: AudioManager? =
         context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
 
-    private var mediaPlayer: MediaPlayer? = null
-    /** start()/seekTo() before onPrepared put MediaPlayer into its error state. */
+    private var player: ExoPlayer? = null
+    /** start()/seekTo() before the player reports STATE_READY puts ExoPlayer into an error state. */
     private var isPrepared = false
     private var pauseRequested = false
     private var resumeAtMs = 0L
@@ -130,6 +142,13 @@ class NothingAudioEngine(private val context: Context) {
             }
         }
         .build()
+
+    /** The same music/media attributes, in Media3's own type. */
+    private val media3AudioAttributes: androidx.media3.common.AudioAttributes =
+        androidx.media3.common.AudioAttributes.Builder()
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .setUsage(C.USAGE_MEDIA)
+            .build()
 
     private val audioFocusChangeListener = AudioManager.OnAudioFocusChangeListener { focusChange ->
         engineScope.launch {
@@ -402,134 +421,114 @@ class NothingAudioEngine(private val context: Context) {
         )
 
         try {
-            val mp = MediaPlayer().apply {
-                setAudioAttributes(playbackAudioAttributes)
-                setWakeMode(context.applicationContext, android.os.PowerManager.PARTIAL_WAKE_LOCK)
-                setOnInfoListener { _, what, _ ->
-                    if (myToken == activeSessionToken) {
-                        when (what) {
-                            MediaPlayer.MEDIA_INFO_BUFFERING_START ->
-                                _state.value = _state.value.copy(isBuffering = true)
-                            MediaPlayer.MEDIA_INFO_BUFFERING_END ->
+            val exo = ExoPlayer.Builder(context.applicationContext)
+                .setRenderersFactory(AudioDspRenderersFactory(context.applicationContext, AudioDsp.equalizer))
+                .setAudioAttributes(media3AudioAttributes, false)
+                .setHandleAudioBecomingNoisy(false)
+                .build()
+            exo.setWakeMode(C.WAKE_MODE_LOCAL)
+
+            exo.addListener(object : Player.Listener {
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (myToken != activeSessionToken) return
+                    when (playbackState) {
+                        Player.STATE_BUFFERING ->
+                            _state.value = _state.value.copy(isBuffering = true)
+
+                        Player.STATE_READY -> {
+                            if (isPrepared) {
                                 _state.value = _state.value.copy(isBuffering = false)
+                                return
+                            }
+                            isPrepared = true
+                            (analyzer ?: TrackAnalyzer(context.applicationContext, engineScope).also { analyzer = it })
+                                .start(track.id, resolvedUrl, resolved.requestHeaders)
+                            prepareWatchdogJob?.cancel()
+                            val actualDur = exo.duration
+                                .takeIf { it != C.TIME_UNSET && it > 0L } ?: resolved.durationMs
+                            applyPlaybackSpeedInternal(exo, desiredSpeed)
+                            if (resumeAtMs > 0L) {
+                                exo.seekTo(resumeAtMs)
+                                resumeAtMs = 0L
+                            }
+                            val grantedFocus = !pauseRequested && requestAudioFocusForPlayback()
+                            val activeTrack = track.copy(durationMs = actualDur)
+                            if (grantedFocus) {
+                                isDucked = false
+                                exo.volume = 1.0f
+                                exo.play()
+                                registerBecomingNoisyReceiver()
+                                val sessionId = runCatching { exo.audioSessionId }.getOrDefault(0)
+                                _state.value = _state.value.copy(
+                                    currentTrack = activeTrack,
+                                    isPlaying = true,
+                                    isBuffering = false,
+                                    durationMs = actualDur,
+                                    audioSessionId = sessionId,
+                                    streamTelemetry = telemetry.copy(outputRoute = queryHardwareOutputRoute(bitPerfectUsb)),
+                                    errorMessage = null
+                                )
+                                syncSystemMediaSession(activeTrack, true, 0L, actualDur, publishNotification = true)
+                                startProgressTelemetry()
+                            } else {
+                                // Delayed focus or active call — stay prepared and paused cleanly
+                                resumeOnFocusGain = !pauseRequested
+                                if (pauseRequested) dropLocks()
+                                val sessionId = runCatching { exo.audioSessionId }.getOrDefault(0)
+                                _state.value = _state.value.copy(
+                                    currentTrack = activeTrack,
+                                    isPlaying = false,
+                                    isBuffering = false,
+                                    durationMs = actualDur,
+                                    audioSessionId = sessionId,
+                                    streamTelemetry = telemetry.copy(outputRoute = queryHardwareOutputRoute(bitPerfectUsb)),
+                                    errorMessage = null
+                                )
+                                syncSystemMediaSession(activeTrack, false, 0L, actualDur, publishNotification = true)
+                            }
                         }
-                    }
-                    false
-                }
 
-                when {
-                    resolvedUrl.startsWith("/") || resolvedUrl.startsWith("file://") -> {
-                        val filePath = resolvedUrl.removePrefix("file://")
-                        val file = File(filePath)
-                        FileInputStream(file).use { fis ->
-                            setDataSource(fis.fd)
-                        }
-                    }
-                    track.sourceType == AudioSourceType.LOCAL_FILE || resolvedUrl.startsWith("content://") -> {
-                        setDataSource(context, resolvedUrl.toUri())
-                    }
-                    else -> {
-                        val headers = resolved.requestHeaders.ifEmpty {
-                            mapOf(
-                                "User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36"
+                        Player.STATE_ENDED -> {
+                            // A dropped connection can look like "completed": resume once from where it cut.
+                            val at = _state.value.currentPositionMs
+                            val full = exo.duration.takeIf { it != C.TIME_UNSET } ?: 0L
+                            if (!truncationRetried && resolvedUrl.startsWith("http") && full > 0L && full - at > 10_000L) {
+                                truncationRetried = true
+                                resumeAtMs = at
+                                playTrack(track, resolved, qualityTier, bitPerfectUsb, allowRetryCallback)
+                                return
+                            }
+                            unregisterBecomingNoisyReceiver()
+                            _state.value = _state.value.copy(
+                                isPlaying = false,
+                                currentPositionMs = _state.value.durationMs,
+                                glyphSpectrum = IDLE_SPECTRUM,
+                                sixBandSpectrum = IDLE_SIX_BANDS
                             )
+                            progressJob?.cancel()
+                            dropLocks()
+                            onTrackEnded?.invoke()
                         }
-                        setDataSource(context, resolvedUrl.toUri(), headers)
                     }
                 }
 
-                setOnPreparedListener { player ->
-                    if (myToken != activeSessionToken) {
-                        runCatching { player.release() }
-                        return@setOnPreparedListener
-                    }
-                    isPrepared = true
-                    (analyzer ?: TrackAnalyzer(context.applicationContext, engineScope).also { analyzer = it })
-                        .start(track.id, resolvedUrl, resolved.requestHeaders)
-                    prepareWatchdogJob?.cancel()
-                    val actualDur = player.duration.toLong().takeIf { it > 0L } ?: resolved.durationMs
-                    applyPlaybackSpeedInternal(player, desiredSpeed)
-                    if (resumeAtMs > 0L) {
-                        runCatching { player.seekTo(resumeAtMs.toInt()) }
-                        resumeAtMs = 0L
-                    }
-                    val grantedFocus = !pauseRequested && requestAudioFocusForPlayback()
-                    val activeTrack = track.copy(durationMs = actualDur)
-                    if (grantedFocus) {
-                        isDucked = false
-                        runCatching { player.setVolume(1.0f, 1.0f) }
-                        player.start()
-                        registerBecomingNoisyReceiver()
-                        val sessionId = runCatching { player.audioSessionId }.getOrDefault(0)
+                override fun onPositionDiscontinuity(
+                    oldPosition: Player.PositionInfo,
+                    newPosition: Player.PositionInfo,
+                    reason: Int,
+                ) {
+                    if (myToken != activeSessionToken) return
+                    if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                        pendingSeekTargetMs = -1L
                         _state.value = _state.value.copy(
-                            currentTrack = activeTrack,
-                            isPlaying = true,
-                            isBuffering = false,
-                            durationMs = actualDur,
-                            audioSessionId = sessionId,
-                            streamTelemetry = telemetry.copy(outputRoute = queryHardwareOutputRoute(bitPerfectUsb)),
-                            errorMessage = null
+                            currentPositionMs = exo.currentPosition.coerceAtLeast(0L)
                         )
-                        syncSystemMediaSession(activeTrack, true, 0L, actualDur, publishNotification = true)
-                        startProgressTelemetry()
-                    } else {
-                        // Delayed focus or active call — stay prepared and paused cleanly
-                        resumeOnFocusGain = !pauseRequested
-                        if (pauseRequested) dropLocks()
-                        val sessionId = runCatching { player.audioSessionId }.getOrDefault(0)
-                        _state.value = _state.value.copy(
-                            currentTrack = activeTrack,
-                            isPlaying = false,
-                            isBuffering = false,
-                            durationMs = actualDur,
-                            audioSessionId = sessionId,
-                            streamTelemetry = telemetry.copy(outputRoute = queryHardwareOutputRoute(bitPerfectUsb)),
-                            errorMessage = null
-                        )
-                        syncSystemMediaSession(activeTrack, false, 0L, actualDur, publishNotification = true)
                     }
                 }
 
-                setOnBufferingUpdateListener { _, percent ->
-                    if (myToken == activeSessionToken && percent >= 100 && _state.value.isBuffering && isPlaying) {
-                        _state.value = _state.value.copy(isBuffering = false)
-                    }
-                }
-
-                setOnSeekCompleteListener { player ->
-                    if (myToken != activeSessionToken) return@setOnSeekCompleteListener
-                    pendingSeekTargetMs = -1L
-                    val settledPos = runCatching { player.currentPosition.toLong() }
-                        .getOrDefault(_state.value.currentPositionMs)
-                    _state.value = _state.value.copy(currentPositionMs = settledPos)
-                }
-
-                setOnCompletionListener {
-                    if (myToken != activeSessionToken) return@setOnCompletionListener
-                    // A dropped connection can look like "completed": resume once from where it cut.
-                    val at = _state.value.currentPositionMs
-                    val full = runCatching { mediaPlayer?.duration?.toLong() }.getOrNull() ?: 0L
-                    if (!truncationRetried && resolvedUrl.startsWith("http") && full > 0L && full - at > 10_000L) {
-                        truncationRetried = true
-                        resumeAtMs = at
-                        playTrack(track, resolved, qualityTier, bitPerfectUsb, allowRetryCallback)
-                        return@setOnCompletionListener
-                    }
-                    unregisterBecomingNoisyReceiver()
-                    _state.value = _state.value.copy(
-                        isPlaying = false,
-                        currentPositionMs = _state.value.durationMs,
-                        glyphSpectrum = IDLE_SPECTRUM,
-                        sixBandSpectrum = IDLE_SIX_BANDS
-                    )
-                    progressJob?.cancel()
-                    dropLocks()
-                    onTrackEnded?.invoke()
-                }
-
-                setOnErrorListener { _, what, extra ->
-                    if (myToken != activeSessionToken) return@setOnErrorListener true
-                    Log.e("NothingAudioEngine", "MediaPlayer error what=$what extra=$extra")
+                override fun onPlayerError(error: PlaybackException) {
+                    if (myToken != activeSessionToken) return
+                    Log.e("NothingAudioEngine", "ExoPlayer error code=${error.errorCode} message=${error.message}")
                     // Retries continue from here, not 0:00.
                     resumeAtMs = maxOf(resumeAtMs, _state.value.currentPositionMs)
                     prepareWatchdogJob?.cancel()
@@ -551,7 +550,7 @@ class NothingAudioEngine(private val context: Context) {
                         _state.value = _state.value.copy(
                             isPlaying = false,
                             isBuffering = false,
-                            errorMessage = "Playback interrupted ($what)"
+                            errorMessage = "Playback interrupted (${error.errorCode})"
                         )
                         syncSystemMediaSession(
                             track = _state.value.currentTrack,
@@ -561,17 +560,18 @@ class NothingAudioEngine(private val context: Context) {
                             publishNotification = true
                         )
                     }
-                    true
                 }
+            })
 
-                prepareAsync()
-            }
-            mediaPlayer = mp
-            // 15s watchdog prevents silent socket hangs during prepareAsync()
+            exo.setMediaSource(buildMediaSource(context, resolvedUrl, resolved.requestHeaders))
+            player = exo
+            exo.prepare()
+
+            // 15s watchdog prevents silent socket hangs during prepare()
             prepareWatchdogJob = engineScope.launch {
                 delay(15_000L)
                 if (myToken == activeSessionToken && _state.value.isBuffering && !_state.value.isPlaying) {
-                    Log.w("NothingAudioEngine", "prepareAsync watchdog timeout — cascading to alternate engine")
+                    Log.w("NothingAudioEngine", "prepare watchdog timeout — cascading to alternate engine")
                     releasePlayerOnly()
                     if (allowRetryCallback && onStreamError != null) {
                         onStreamError?.invoke(track)
@@ -579,7 +579,7 @@ class NothingAudioEngine(private val context: Context) {
                 }
             }
         } catch (e: Exception) {
-            Log.e("NothingAudioEngine", "Failed starting MediaPlayer", e)
+            Log.e("NothingAudioEngine", "Failed starting ExoPlayer", e)
             val isAlreadyLoopback = resolvedUrl.startsWith("http://127.0.0.1:", ignoreCase = true)
             if (!isAlreadyLoopback && resolvedUrl.startsWith("http", ignoreCase = true)) {
                 tryLoopbackProxyPlaybackFallback(
@@ -642,7 +642,7 @@ class NothingAudioEngine(private val context: Context) {
     fun setPlaybackSpeed(speed: Float) {
         val clamped = speed.coerceIn(0.5f, 2.0f)
         desiredSpeed = clamped
-        val mp = mediaPlayer
+        val mp = player
         if (mp != null && _state.value.isPlaying) {
             applyPlaybackSpeedInternal(mp, clamped)
         }
@@ -659,16 +659,8 @@ class NothingAudioEngine(private val context: Context) {
         }
     }
 
-    private fun applyPlaybackSpeedInternal(player: MediaPlayer, speed: Float) {
-        if (speed != 1.0f) {
-            runCatching {
-                player.playbackParams = PlaybackParams().setSpeed(speed)
-            }
-        } else if (_state.value.playbackSpeed != 1.0f) {
-            runCatching {
-                player.playbackParams = PlaybackParams().setSpeed(1.0f)
-            }
-        }
+    private fun applyPlaybackSpeedInternal(player: ExoPlayer, speed: Float) {
+        runCatching { player.setPlaybackSpeed(speed) }
     }
 
     private fun requestAudioFocusForPlayback(): Boolean {
@@ -726,7 +718,7 @@ class NothingAudioEngine(private val context: Context) {
     }
 
     private fun pauseInternal(abandonFocus: Boolean, clearResumeFlag: Boolean) {
-        val mp = mediaPlayer ?: return
+        val mp = player ?: return
         if (clearResumeFlag) {
             resumeOnFocusGain = false
         }
@@ -740,7 +732,7 @@ class NothingAudioEngine(private val context: Context) {
             }
             dropLocks()
             progressJob?.cancel()
-            val pos = runCatching { mp.currentPosition.toLong() }.getOrDefault(_state.value.currentPositionMs)
+            val pos = runCatching { mp.currentPosition }.getOrDefault(_state.value.currentPositionMs)
             _state.value = _state.value.copy(
                 isPlaying = false,
                 currentPositionMs = pos,
@@ -759,20 +751,20 @@ class NothingAudioEngine(private val context: Context) {
     }
 
     private fun resumeInternal(): Boolean {
-        val mp = mediaPlayer ?: return false
+        val mp = player ?: return false
         if (!requestAudioFocusForPlayback()) {
             resumeOnFocusGain = true
             return false
         }
         return try {
             isDucked = false
-            runCatching { mp.setVolume(1.0f, 1.0f) }
+            runCatching { mp.volume = 1.0f }
             holdLocks()
-            mp.start()
+            mp.play()
             applyPlaybackSpeedInternal(mp, desiredSpeed)
             registerBecomingNoisyReceiver()
             val sessionId = runCatching { mp.audioSessionId }.getOrDefault(_state.value.audioSessionId)
-            val pos = runCatching { mp.currentPosition.toLong() }.getOrDefault(_state.value.currentPositionMs)
+            val pos = runCatching { mp.currentPosition }.getOrDefault(_state.value.currentPositionMs)
             _state.value = _state.value.copy(
                 isPlaying = true,
                 currentPositionMs = pos,
@@ -793,7 +785,7 @@ class NothingAudioEngine(private val context: Context) {
     }
 
     private fun handleAudioFocusChange(focusChange: Int) {
-        val mp = mediaPlayer ?: return
+        val mp = player ?: return
         when (focusChange) {
             AudioManager.AUDIOFOCUS_LOSS -> {
                 hasAudioFocus = false
@@ -810,14 +802,14 @@ class NothingAudioEngine(private val context: Context) {
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
                 if (_state.value.isPlaying) {
                     isDucked = true
-                    runCatching { mp.setVolume(0.22f, 0.22f) }
+                    runCatching { mp.volume = 0.22f }
                 }
             }
             AudioManager.AUDIOFOCUS_GAIN -> {
                 hasAudioFocus = true
                 if (isDucked) {
                     isDucked = false
-                    runCatching { mp.setVolume(1.0f, 1.0f) }
+                    runCatching { mp.volume = 1.0f }
                 }
                 if (resumeOnFocusGain && !_state.value.isPlaying) {
                     resumeOnFocusGain = false
@@ -834,7 +826,7 @@ class NothingAudioEngine(private val context: Context) {
             return false
         }
         pauseRequested = false
-        val mp = mediaPlayer ?: return false
+        val mp = player ?: return false
         val currentlyPlaying = runCatching { mp.isPlaying }.getOrDefault(_state.value.isPlaying)
         return if (currentlyPlaying) {
             pauseInternal(abandonFocus = true, clearResumeFlag = true)
@@ -851,13 +843,9 @@ class NothingAudioEngine(private val context: Context) {
         pendingSeekTargetMs = target
         pendingSeekDeadlineElapsedMs = SystemClock.elapsedRealtime() + 1_100L
         _state.value = _state.value.copy(currentPositionMs = target)
-        val mp = mediaPlayer?.takeIf { isPrepared } ?: return
+        val mp = player?.takeIf { isPrepared } ?: return
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                mp.seekTo(target, MediaPlayer.SEEK_CLOSEST_SYNC)
-            } else {
-                mp.seekTo(target.toInt())
-            }
+            mp.seekTo(target)
             syncSystemMediaSession(
                 track = _state.value.currentTrack,
                 isPlaying = _state.value.isPlaying,
@@ -910,9 +898,9 @@ class NothingAudioEngine(private val context: Context) {
         progressJob = engineScope.launch {
             var sessionSyncCounter = 0
             while (isActive) {
-                val mp = mediaPlayer
+                val mp = player
                 if (mp != null && _state.value.isPlaying) {
-                    val rawPos = runCatching { mp.currentPosition.toLong() }.getOrDefault(0L)
+                    val rawPos = runCatching { mp.currentPosition }.getOrDefault(0L)
                     val seekTarget = pendingSeekTargetMs
                     val pos = if (seekTarget >= 0L && SystemClock.elapsedRealtime() < pendingSeekDeadlineElapsedMs) {
                         if (abs(rawPos - seekTarget) <= 750L) {
@@ -925,9 +913,8 @@ class NothingAudioEngine(private val context: Context) {
                         if (seekTarget >= 0L) pendingSeekTargetMs = -1L
                         rawPos
                     }
-                    val dur = runCatching { mp.duration.toLong() }
-                        .getOrDefault(_state.value.durationMs)
-                        .takeIf { it > 0L } ?: _state.value.durationMs
+                    val dur = runCatching { mp.duration }.getOrNull()
+                        ?.takeIf { it != C.TIME_UNSET && it > 0L } ?: _state.value.durationMs
 
                     val map = analyzer?.current
                     val levels = map?.levelsAt(pos)
@@ -941,7 +928,7 @@ class NothingAudioEngine(private val context: Context) {
                         } else {
                             1f
                         }
-                        runCatching { mp.setVolume(gain, gain) }
+                        runCatching { mp.volume = gain }
                     }
 
                     _state.value = _state.value.copy(
@@ -1014,13 +1001,11 @@ class NothingAudioEngine(private val context: Context) {
         progressJob?.cancel()
         unregisterBecomingNoisyReceiver()
         analyzer?.stop()
-        val old = mediaPlayer
-        mediaPlayer = null
+        val old = player
+        player = null
         if (old != null) {
-            cleanupScope.launch {
-                runCatching { old.reset() }
-                runCatching { old.release() }
-            }
+            // ExoPlayer must be released on the thread it was created on (the main thread).
+            runCatching { old.release() }
         }
     }
 
@@ -1036,13 +1021,10 @@ class NothingAudioEngine(private val context: Context) {
         abandonAudioFocusInternal()
         analyzer?.stop()
         localStreamProxy.close()
-        val old = mediaPlayer
-        mediaPlayer = null
+        val old = player
+        player = null
         if (old != null) {
-            Thread {
-                runCatching { old.reset() }
-                runCatching { old.release() }
-            }.start()
+            runCatching { old.release() }
         }
         if (NothingMediaPlaybackService.actionHandler != null) {
             NothingMediaPlaybackService.actionHandler = null
@@ -1054,5 +1036,35 @@ class NothingAudioEngine(private val context: Context) {
         }
         engineScope.cancel()
         cleanupScope.cancel()
+    }
+
+    /**
+     * One MediaItem per track. http(s) goes through a data source carrying the request's own
+     * headers (the stream hosts check the User-Agent); local paths and content:// stay on the
+     * default data source.
+     */
+    private fun buildMediaSource(
+        context: Context,
+        resolvedUrl: String,
+        requestHeaders: Map<String, String>,
+    ): MediaSource {
+        val uri: Uri = when {
+            resolvedUrl.startsWith("/") -> Uri.fromFile(File(resolvedUrl))
+            resolvedUrl.startsWith("file://") -> Uri.parse(resolvedUrl)
+            else -> resolvedUrl.toUri()
+        }
+        val item = MediaItem.Builder().setUri(uri).build()
+        return when (uri.scheme?.lowercase()) {
+            "http", "https" -> {
+                val headers = requestHeaders.ifEmpty {
+                    mapOf(
+                        "User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36"
+                    )
+                }
+                DefaultMediaSourceFactory(DefaultHttpDataSource.Factory().setDefaultRequestProperties(headers))
+                    .createMediaSource(item)
+            }
+            else -> DefaultMediaSourceFactory(context).createMediaSource(item)
+        }
     }
 }

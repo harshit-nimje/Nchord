@@ -41,6 +41,8 @@ class NothingPreferencesStore(private val context: Context) {
         val PLAYER_THEME = stringPreferencesKey("player_theme_mode")
         val KARAOKE_SING_ENABLED = booleanPreferencesKey("karaoke_sing_enabled")
         val ENDLESS_FLOW_ENABLED = booleanPreferencesKey("endless_flow_enabled")
+        val EQ_ENABLED = booleanPreferencesKey("eq_enabled")
+        val EQ_BANDS = stringPreferencesKey("eq_bands_csv")
         val UNPLAYABLE_TRACK_IDS = stringPreferencesKey("unplayable_track_ids_csv")
         val HIDDEN_HOME_PLAYLIST_KEYS = stringPreferencesKey("hidden_home_playlist_keys_csv")
 
@@ -100,6 +102,16 @@ class NothingPreferencesStore(private val context: Context) {
             karaokeSingEnabled = prefs[Keys.KARAOKE_SING_ENABLED] ?: false,
             endlessFlowEnabled = prefs[Keys.ENDLESS_FLOW_ENABLED] ?: false
         )
+    }
+
+    val eqEnabledFlow: Flow<Boolean> = context.nothingDataStore.data.map { prefs ->
+        prefs[Keys.EQ_ENABLED] ?: false
+    }
+
+    /** Seven manual bands in dB; a missing or short row reads as flat. */
+    val eqBandsFlow: Flow<List<Float>> = context.nothingDataStore.data.map { prefs ->
+        val parts = prefs[Keys.EQ_BANDS].orEmpty().split(',').mapNotNull { it.trim().toFloatOrNull() }
+        List(7) { parts.getOrElse(it) { 0f }.coerceIn(-12f, 12f) }
     }
 
     val unplayableTrackIdsFlow: Flow<Set<String>> = context.nothingDataStore.data.map { prefs ->
@@ -197,6 +209,16 @@ class NothingPreferencesStore(private val context: Context) {
 
     suspend fun setEndlessFlowEnabled(enabled: Boolean) {
         context.nothingDataStore.edit { it[Keys.ENDLESS_FLOW_ENABLED] = enabled }
+    }
+
+    suspend fun setEqEnabled(enabled: Boolean) {
+        context.nothingDataStore.edit { it[Keys.EQ_ENABLED] = enabled }
+    }
+
+    suspend fun setEqBands(bandsDb: List<Float>) {
+        context.nothingDataStore.edit {
+            it[Keys.EQ_BANDS] = bandsDb.joinToString(",") { band -> band.coerceIn(-12f, 12f).toString() }
+        }
     }
 
     suspend fun setTactileHaptics(enabled: Boolean) {
