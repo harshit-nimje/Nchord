@@ -19,12 +19,13 @@ object SwipeStore {
             val s = o.getJSONArray("seen")
             repeat(s.length()) { m.seen.add(s.getString(it)) }
             m.updatedAt = o.getLong("at")
+            m.confidence = o.optDouble("conf", 0.5).toFloat()
         }
         m.onChange = {
             val o = JSONObject().put("long", JSONObject(m.long as Map<*, *>))
                 .put("phase", JSONObject(m.phase as Map<*, *>))
                 .put("count", JSONObject(m.count as Map<*, *>))
-                .put("seen", JSONArray(m.seen)).put("at", m.updatedAt)
+                .put("seen", JSONArray(m.seen)).put("at", m.updatedAt).put("conf", m.confidence.toDouble())
             prefs.edit().putString("v1", o.toString()).apply()
         }
     }

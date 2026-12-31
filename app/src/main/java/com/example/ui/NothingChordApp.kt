@@ -1,5 +1,6 @@
 package com.example.ui
 
+import androidx.compose.ui.graphics.isSpecified
 import androidx.lifecycle.repeatOnLifecycle
 import android.content.Intent
 import android.media.audiofx.AudioEffect
@@ -197,6 +198,14 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
     val hiddenHomePlaylistKeys by viewModel.hiddenHomePlaylistKeys.collectAsStateWithLifecycle()
     val userTasteProfile by viewModel.userTasteProfile.collectAsStateWithLifecycle()
     val savedTracks by viewModel.savedTracks.collectAsStateWithLifecycle()
+    val dotArtwork = bannerAudioState.currentTrack?.artworkUrl.orEmpty()
+    androidx.compose.runtime.LaunchedEffect(dotArtwork) {
+        val found = if (dotArtwork.isBlank()) null else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            com.example.ui.screens.extractVibrantArtworkAccent(context, dotArtwork)?.first
+        }
+        // Black-and-white art reports near-white: keep grey.
+        dotAccent = found?.takeIf { it != Color(0xFFF5F5F7) } ?: Color.Unspecified
+    }
     val savedIds by viewModel.savedTrackIds.collectAsStateWithLifecycle()
     val recentScrobbles by viewModel.recentScrobbles.collectAsStateWithLifecycle()
     val userPlaylists by viewModel.userPlaylists.collectAsStateWithLifecycle()
@@ -1236,8 +1245,7 @@ private fun AnimatedTabContent(
                 onSwipeAddToQueue = { viewModel.addTrackToQueueEnd(it) },
                 onLongClickTrack = { viewModel.openTrackOptions(it) },
                 onRetryLoad = { viewModel.loadInitialDiscoverFeeds() },
-                onStartFlow = { viewModel.startEndlessFlowStation() },
-                onShuffleLiked = { viewModel.shuffleLikedSongs() },
+                onRefreshNeedleDrops = viewModel::refreshNeedleDrops,
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -1305,6 +1313,7 @@ private fun AnimatedTabContent(
                 onShuffle = viewModel::shuffleDeck,
                 onLeave = viewModel::leaveSwipe,
                 stats = viewModel::tasteStats,
+                taste = viewModel.taste.collectAsStateWithLifecycle().value,
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -1330,6 +1339,9 @@ private fun AnimatedTabContent(
     }
 }
 
+/** Accent of the playing artwork; unspecified means plain grey dots. */
+private var dotAccent by androidx.compose.runtime.mutableStateOf(Color.Unspecified)
+
 /**
  * Static faint dot-matrix architectural backdrop sitting directly above the theme surface.
  * Rendered via a cached tiled GPU [ShaderBrush] (single GPU quad draw call instead of ~1,000 circles).
@@ -1338,7 +1350,11 @@ private fun AnimatedTabContent(
 fun NothingStaticDotMatrixBackdrop(modifier: Modifier = Modifier) {
     val onBg = MaterialTheme.colorScheme.onBackground
     val isDark = MaterialTheme.colorScheme.background.red < 0.2f
-    val dotColor = onBg.copy(alpha = if (isDark) 0.088f else 0.072f)
+    val grey = onBg.copy(alpha = if (isDark) 0.088f else 0.072f)
+    val tint by androidx.compose.animation.animateColorAsState(
+        if (dotAccent.isSpecified) dotAccent.copy(alpha = if (isDark) 0.17f else 0.14f) else grey,
+        androidx.compose.animation.core.tween(900), label = "dot_tint"
+    )
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -1349,7 +1365,7 @@ fun NothingStaticDotMatrixBackdrop(modifier: Modifier = Modifier) {
                 val tileCanvas = ComposeCanvas(bitmap)
                 val paint = Paint().apply {
                     isAntiAlias = true
-                    color = dotColor
+                    color = Color.White
                 }
                 val center = Offset(tileSizePx * 0.5f, tileSizePx * 0.5f)
                 tileCanvas.drawCircle(center, radiusPx, paint)
@@ -1361,7 +1377,7 @@ fun NothingStaticDotMatrixBackdrop(modifier: Modifier = Modifier) {
                     )
                 )
                 onDrawBehind {
-                    drawRect(brush = tiledBrush)
+                    drawRect(brush = tiledBrush, colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(tint))
                 }
             }
     )

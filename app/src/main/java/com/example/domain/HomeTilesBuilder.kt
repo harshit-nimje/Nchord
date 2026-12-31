@@ -24,6 +24,7 @@ internal fun buildHomeTiles(
 ): List<RecentGridTile> {
     val tiles = ArrayList<RecentGridTile>(8)
     val seenIds = HashSet<String>()
+    val seenTitles = HashSet<String>()
     val hidden = slice.hiddenKeys
 
     fun isHiddenTile(tile: RecentGridTile): Boolean {
@@ -33,7 +34,9 @@ internal fun buildHomeTiles(
     }
 
     fun addUnique(tile: RecentGridTile) {
-        if (!isHiddenTile(tile) && tiles.size < 8 && seenIds.add(tile.id)) {
+        if (!isHiddenTile(tile) && tiles.size < 8 && seenIds.add(tile.id) &&
+            seenTitles.add(tile.title.trim().lowercase())
+        ) {
             tiles.add(tile)
         }
     }

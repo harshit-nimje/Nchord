@@ -63,6 +63,7 @@ fun SwipeScreen(
     onShuffle: () -> Unit,
     onLeave: () -> Unit,
     stats: () -> SwipeModel.Stats,
+    taste: com.example.ui.NothingChordViewModel.TasteMeter,
     modifier: Modifier = Modifier
 ) {
     var showStats by remember { mutableStateOf(false) }
@@ -77,7 +78,7 @@ fun SwipeScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { onPause() }
     Column(modifier.background(Color.Black).statusBarsPadding().padding(20.dp).padding(bottom = 90.dp)) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Dot(if (showStats) "STATS" else "SWIPE", 34)
+            if (showStats) Dot("STATS", 34) else TasteReadout(taste)
             Row {
                 if (!showStats) {
                     TextButton(onClick = onUndo) { Dot("↶", 26, Color.Gray) }
@@ -99,6 +100,19 @@ fun SwipeScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun TasteReadout(t: com.example.ui.NothingChordViewModel.TasteMeter) {
+    val shown by animateFloatAsState(t.value, spring(stiffness = 120f), label = "taste")
+    val step = (t.delta * 100).let { kotlin.math.round(it).toInt() }
+    Column {
+        Row(verticalAlignment = Alignment.Bottom) {
+            Dot("${(shown * 100).toInt()}%", 34)
+            if (step != 0) Dot(if (step > 0) " ▲$step" else " ▼${-step}", 14, if (step > 0) Color.White else Red)
+        }
+        Dot("TASTE LOCK · ${t.swipes} SWIPES", 11, Color.Gray)
     }
 }
 

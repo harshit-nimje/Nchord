@@ -43,7 +43,7 @@ object PlaybackSources {
         prefs?.edit()?.putString("addon_name", name)?.putString("addon_search", search)?.apply()
         "$name works"
     } catch (e: Exception) {
-        "Failed: ${e.message}"
+        "Failed: ${e.message}. Needs {\"name\":\"..\",\"search\":\"https://host/find?q={query}\"} replying {\"url\":..,\"format\":\"flac\"}. Other apps' add-on manifests don't work."
     }
 
     /** Search reply: {"url":"https://..","format":"flac"}. Null drops to the next rung. Blocking. */

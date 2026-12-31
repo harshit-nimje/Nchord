@@ -12,6 +12,8 @@ class SwipeModel {
     val count = HashMap<String, Int>()
     val seen = LinkedHashSet<String>()
     var updatedAt = 0L
+    /** How well recent swipes matched what the model predicted, 0..1. */
+    var confidence = 0.5f
     /** Genre and era per card id, for this session. */
     val traits = HashMap<String, List<String>>()
     var onChange: () -> Unit = {}
@@ -46,6 +48,20 @@ class SwipeModel {
         onChange()
     }
 
+    /** Call before [learn]: a right call raises confidence, a wrong one lowers it. liked = null is mid. */
+    @Synchronized
+    fun judge(t: TrackItem, liked: Boolean?, hour: Int) {
+        val p = probability(t, hour)
+        val lean = when (liked) {
+            true -> p - 0.5f
+            false -> 0.5f - p
+            null -> 0.1f - kotlin.math.abs(p - 0.5f)
+        }
+        // A coin-flip guess counts as slightly unsure.
+        val score = (0.45f + 3f * lean).coerceIn(0f, 1f)
+        confidence += 0.15f * (score - confidence)
+    }
+
     @Synchronized
     fun markSeen(id: String) {
         seen.add(id)
@@ -78,11 +94,11 @@ class SwipeModel {
     /** Returns a function that puts the model back as it is now. */
     @Synchronized
     fun checkpoint(): () -> Unit {
-        val l = HashMap(long); val p = HashMap(phase); val c = HashMap(count); val s = LinkedHashSet(seen); val at = updatedAt
+        val l = HashMap(long); val p = HashMap(phase); val c = HashMap(count); val s = LinkedHashSet(seen); val at = updatedAt; val conf = confidence
         return {
             synchronized(this) {
                 long.clear(); long.putAll(l); phase.clear(); phase.putAll(p)
-                count.clear(); count.putAll(c); seen.clear(); seen.addAll(s); updatedAt = at
+                count.clear(); count.putAll(c); seen.clear(); seen.addAll(s); updatedAt = at; confidence = conf
                 onChange()
             }
         }

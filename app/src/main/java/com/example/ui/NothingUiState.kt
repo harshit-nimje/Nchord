@@ -189,6 +189,7 @@ data class NothingUiState(
     val queue: List<TrackItem> = emptyList(),
     val currentQueueIndex: Int = -1,
     val shuffleEnabled: Boolean = false,
+    val flowShuffle: Boolean = false,
     val repeatMode: RepeatModeState = RepeatModeState.OFF,
     val sleepTimerRemainingMinutes: Int? = null, // -1 means End of Track
     val lyrics: List<LyricLine> = emptyList(),

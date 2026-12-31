@@ -60,6 +60,7 @@ import androidx.compose.material.icons.filled.Radio
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.RepeatOne
 import androidx.compose.material.icons.filled.Shuffle
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Tune
@@ -1282,9 +1283,9 @@ fun FullScreenNothingPlayer(
                                     .testTag("player_shuffle_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Shuffle,
+                                    imageVector = if (uiState.flowShuffle) Icons.Filled.AutoAwesome else Icons.Filled.Shuffle,
                                     contentDescription = stringResource(R.string.cd_shuffle),
-                                    tint = if (uiState.shuffleEnabled) {
+                                    tint = if (uiState.shuffleEnabled || uiState.flowShuffle) {
                                         MaterialTheme.colorScheme.onBackground
                                     } else {
                                         MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
@@ -2005,7 +2006,7 @@ private fun SyncedLyricsStage(
  * Samples a downscaled 40x40 software bitmap to find the richest vibrant hue from the album cover.
  */
 /** Two vivid artwork colours: hue histogram weighted by saturation, so skin and paper don't win. */
-private suspend fun extractVibrantArtworkAccent(
+internal suspend fun extractVibrantArtworkAccent(
     context: android.content.Context,
     artworkUrl: String
 ): Pair<Color, Color>? {

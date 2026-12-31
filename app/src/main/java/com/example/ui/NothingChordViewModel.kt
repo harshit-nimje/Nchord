@@ -560,6 +560,29 @@ class NothingChordViewModel(
         fetchDiscoverForChannel(channel, isInitialLoad = false, shuffleOrder = isRefresh)
     }
 
+    private var needleJob: Job? = null
+    private val needleSeen = HashSet<String>()
+
+    fun refreshNeedleDrops() {
+        if (needleJob?.isActive == true) return
+        triggerHaptic()
+        emitFeedback("Digging for new drops…")
+        needleJob = viewModelScope.launch {
+            val state = _uiState.value
+            needleSeen.addAll(state.moodTracks.map { it.id })
+            val seeds = computePersonalizedArtistSeeds(
+                channelId = state.selectedMoodId,
+                fallbackSeeds = glyphSettings.value.favoriteArtists
+            ).shuffled().take(4)
+            val found = seeds.flatMap { repository.searchStreamingCatalog(it, limit = 20).getOrDefault(emptyList()) }
+                .distinctBy { it.id }
+            var fresh = found.filter { it.id !in needleSeen }
+            if (fresh.size < 8) { needleSeen.clear(); fresh = found }
+            if (fresh.isEmpty()) emitFeedback("No new drops right now")
+            else _uiState.update { it.copy(moodTracks = fresh.shuffled().take(18)) }
+        }
+    }
+
     fun setHomeFeedFilter(filter: HomeFeedFilter) {
         triggerHaptic()
         _uiState.update { it.copy(homeFeedFilter = filter) }
@@ -2139,7 +2162,7 @@ class NothingChordViewModel(
             // On the last track, extend the queue now so there is no gap at the end.
             val settings = glyphSettings.value
             if (idx == effectiveQueue.lastIndex && _uiState.value.repeatMode == RepeatModeState.OFF &&
-                (settings.automixEnabled || settings.endlessFlowEnabled)
+                (settings.automixEnabled || settings.endlessFlowEnabled || _uiState.value.flowShuffle)
             ) {
                 triggerAutomixExtension(track, playWhenFound = false)
             }
@@ -2273,7 +2296,7 @@ class NothingChordViewModel(
                 val wrapped = q.indices.firstOrNull { isPlayableCandidate(it) } ?: return
                 wrapped
             } else {
-                if (glyphSettings.value.automixEnabled || glyphSettings.value.endlessFlowEnabled) {
+                if (glyphSettings.value.automixEnabled || glyphSettings.value.endlessFlowEnabled || state.flowShuffle) {
                     triggerAutomixExtension(q.last())
                 }
                 return
@@ -2355,11 +2378,46 @@ class NothingChordViewModel(
         }
     }
 
+    /** Off (in order) -> Shuffle -> Flow -> Off. The current song is never touched. */
     fun toggleShuffle() {
         triggerHaptic()
-        val nextVal = !_uiState.value.shuffleEnabled
-        _uiState.update { it.copy(shuffleEnabled = nextVal) }
-        emitFeedback(if (nextVal) "Shuffle On" else "Shuffle Off")
+        val state = _uiState.value
+        val shuffle = !state.shuffleEnabled && !state.flowShuffle
+        val flow = state.shuffleEnabled
+        _uiState.update { it.copy(shuffleEnabled = shuffle, flowShuffle = flow) }
+        emitFeedback(if (shuffle) "Shuffle" else if (flow) "Flow Shuffle" else "Playing in order")
+        // Nothing to shuffle in a one-song queue: pull from Liked.
+        if (shuffle && state.queue.size <= 1) {
+            val ids = state.queue.map { it.id }.toSet()
+            val extra = savedTracks.value.filter { it.id !in ids }.shuffled().take(30)
+            _uiState.update { it.copy(queue = it.queue + extra) }
+        }
+        if (flow) queueFlowPicks()
+    }
+
+    private var flowJob: Job? = null
+
+    /** Slots algorithm picks in right after the current song. */
+    private fun queueFlowPicks() {
+        val seed = _uiState.value.queue.getOrNull(_uiState.value.currentQueueIndex) ?: return
+        flowJob?.cancel()
+        flowJob = viewModelScope.launch {
+            val artists = (listOf(seed.artist.substringBefore(",").trim()) +
+                userTasteProfile.value.topAffinityArtists.shuffled().take(2)).distinct()
+            val pool = artists.flatMap { repository.searchStreamingCatalog(it, limit = 10).getOrDefault(emptyList()) }
+            val queued = _uiState.value.queue.map { it.title.lowercase() }.toSet()
+            val picks = com.example.domain.TasteAndSearchRankingEngine.rankDiscoveryTracks(
+                tracks = pool.filter { it.title.lowercase() !in queued }.distinctBy { it.title.lowercase() },
+                profile = userTasteProfile.value,
+                unplayableIds = unplayableTrackIds.value
+            ).take(10)
+            if (!_uiState.value.flowShuffle || picks.isEmpty()) return@launch
+            _uiState.update { st ->
+                val at = (st.currentQueueIndex + 1).coerceIn(0, st.queue.size)
+                st.copy(queue = st.queue.toMutableList().apply { addAll(at, picks) })
+            }
+            emitFeedback("Flow • ${picks.size} songs up next")
+        }
     }
 
     fun cycleRepeatMode() {
@@ -2428,7 +2486,13 @@ class NothingChordViewModel(
 
     fun tasteStats() = model.stats()
 
+    class TasteMeter(val value: Float, val delta: Float, val swipes: Int)
+    private val _taste = MutableStateFlow(TasteMeter(0.5f, 0f, 0))
+    val taste: StateFlow<TasteMeter> = _taste
+
     fun enterSwipe() {
+        val s = model.stats()
+        _taste.value = TasteMeter(model.confidence, 0f, s.likes + s.mids + s.hates)
         if (audioEngine.state.value.isPlaying) audioEngine.togglePlayPause()
         loadDeck()
     }
@@ -2484,9 +2548,11 @@ class NothingChordViewModel(
         val save = liked == true && card.track.id !in savedTrackIds.value
         undos.addLast(Undo(card, restore, save))
         if (undos.size > 20) undos.removeFirst()
+        model.judge(card.track, liked, hour())
         if (liked != null) model.learn(card.track, liked, 1f, hour())
         model.tally(liked)
         model.markSeen(card.track.id)
+        _taste.value = TasteMeter(model.confidence, model.confidence - _taste.value.value, _taste.value.swipes + 1)
         if (save) viewModelScope.launch {
             repository.toggleSaveTrack(card.track)
             emitFeedback("Added to Liked")
@@ -2499,6 +2565,7 @@ class NothingChordViewModel(
         val u = undos.removeLastOrNull() ?: return
         triggerHaptic()
         u.restore()
+        _taste.value = TasteMeter(model.confidence, 0f, (_taste.value.swipes - 1).coerceAtLeast(0))
         if (u.saved) viewModelScope.launch {
             if (u.card.track.id in savedTrackIds.value) repository.toggleSaveTrack(u.card.track)
         }
