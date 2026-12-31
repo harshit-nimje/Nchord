@@ -1,6 +1,10 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -17,7 +21,12 @@ fun PlaybackSourceSection() {
     var input by remember { mutableStateOf("") }
     var status by remember { mutableStateOf(PlaybackSources.addonName ?: "No add-on installed") }
     val scope = rememberCoroutineScope()
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val ink = MaterialTheme.colorScheme.onBackground
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(ink.copy(alpha = 0.04f))
+            .border(0.75.dp, ink.copy(alpha = 0.10f), RoundedCornerShape(22.dp)).padding(18.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         Text("Playback source", style = MaterialTheme.typography.headlineSmall)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(!spotify, { spotify = false; PlaybackSources.spotifyOnly = false }, { Text("Best quality") })

@@ -1427,6 +1427,7 @@ private fun rememberLivePlaybackPositionMs(
         var last = withFrameNanos { it }
         var exact = latestAnchorPos.toDouble()
         var seen = latestAnchorPos
+        var pending = 0.0
         while (true) {
             val now = withFrameNanos { it }
             val dt = ((now - last) / 1_000_000.0).coerceIn(0.0, 100.0)
@@ -1435,11 +1436,17 @@ private fun rememberLivePlaybackPositionMs(
             val fresh = anchor != seen
             seen = anchor
             val playing = audioState.isPlaying && active && !latestIsBuffering
-            if (playing) exact += dt * latestSpeed
             val err = anchor - exact
-            // Jump only for real seeks; otherwise ease forward and never step back.
-            if (fresh && kotlin.math.abs(err) > 1500) exact = anchor.toDouble()
-            else if (fresh && err > 0) exact += err * 0.25
+            if (fresh) {
+                if (kotlin.math.abs(err) > 600) { exact = anchor.toDouble(); pending = 0.0 }
+                else pending = err
+            }
+            if (playing) {
+                val step = pending * (dt / 300.0).coerceAtMost(1.0)
+                val advance = (dt * latestSpeed + step).coerceAtLeast(0.0)
+                pending -= advance - dt * latestSpeed
+                exact += advance
+            }
             if (latestDuration > 0) exact = exact.coerceAtMost(latestDuration.toDouble())
             livePositionMs = exact.toLong()
         }
@@ -1544,9 +1551,9 @@ private fun ActiveLyricLine(
     }
     val positionMs = rememberLivePlaybackPositionMs(audioState = audio, active = true)
     val effective = (positionMs + offsetMs + 150L).coerceAtLeast(0L)
-    val index = lyrics.indexOfLast { it.timestampMs <= effective }.coerceAtLeast(0)
-    val line = lyrics.getOrNull(index) ?: return
-    androidx.compose.animation.Crossfade(line.text, animationSpec = androidx.compose.animation.core.tween(220, easing = com.example.ui.theme.SoftEase), label = "lyric") { words ->
+    val index = lyrics.indexOfLast { it.timestampMs <= effective }
+    val line = lyrics.getOrNull(index)
+    androidx.compose.animation.Crossfade(line?.text ?: "♪", animationSpec = androidx.compose.animation.core.tween(120, easing = com.example.ui.theme.SoftEase), label = "lyric") { words ->
     Text(
         text = words,
         style = MaterialTheme.typography.titleMedium.copy(
