@@ -1483,7 +1483,7 @@
     <string name="custom_preview_lyric">The line being sung right now</string>
     <string name="custom_fonts">Fonts</string>
     <string name="custom_fonts_help">The face the whole app is set in. A face of your own can be any font file on this device.</string>
-    <string name="font_default">Default (SF Pro)</string>
+    <string name="font_default">Default (Space Grotesk)</string>
     <string name="font_system">System</string>
     <string name="font_serif">Serif</string>
     <string name="font_rounded">Rounded</string>

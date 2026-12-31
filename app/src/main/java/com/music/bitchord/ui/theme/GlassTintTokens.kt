@@ -29,7 +29,7 @@ object GlassTintTokens {
     const val HeroTintOpacityLight = 0.25f // was 0.15, +10% -> 0.25
 
     // §4.4. Accent Selected Red Tokens (iOS systemRed)
-    val AccentSelectedRedDark = Color(0xFFFF453A)  // #FF453A, dark mode
+    val AccentSelectedRedDark = Color(0xFFD71921)  // Nothing red
     val AccentSelectedRedLight = Color(0xFFFF3B30) // #FF3B30, light mode
 
     // Light Mode Opaque Blackish Tokens (with NO transparency for high contrast on glass)

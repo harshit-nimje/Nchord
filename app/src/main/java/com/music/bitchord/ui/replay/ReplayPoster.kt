@@ -727,9 +727,9 @@ internal fun ellipsised(text: String, paint: Paint, width: Float): String {
  * share button.
  */
 internal class Fonts(context: Context) {
-    private val heavy = font(context, R.font.sf_pro_display_heavy) ?: Typeface.DEFAULT_BOLD
-    private val semibold = font(context, R.font.sf_pro_display_semibold) ?: Typeface.DEFAULT_BOLD
-    private val regular = font(context, R.font.sf_pro_display_regular) ?: Typeface.DEFAULT
+    private val heavy = font(context, R.font.space_grotesk_bold) ?: Typeface.DEFAULT_BOLD
+    private val semibold = font(context, R.font.space_grotesk_semibold) ?: Typeface.DEFAULT_BOLD
+    private val regular = font(context, R.font.space_grotesk_regular) ?: Typeface.DEFAULT
 
     fun heading(size: Float, color: Int) = paint(heavy, size, color)
 
@@ -788,7 +788,7 @@ private const val CARD_ROWS = 5
 private const val COLUMN_GAP = 36f
 private const val ROW_HEIGHT = 116f
 private const val ART = 84f
-private const val ACCENT = 0xFFFA2D48.toInt()
+private const val ACCENT = 0xFFD71921.toInt()
 
 private const val POSTER_ROWS = 5
 private const val POSTER_ALBUMS = 3

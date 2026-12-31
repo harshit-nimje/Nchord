@@ -180,7 +180,9 @@ fun glassResolutionScale(blurRadiusDp: Float): Float {
  * The backdrop blur pipeline requires [android.graphics.RenderEffect] on a
  * [android.graphics.RenderNode], which is available from Android 12 (API 31).
  */
-fun isGlassSupported(sdkInt: Int = Build.VERSION.SDK_INT): Boolean = sdkInt >= Build.VERSION_CODES.S
+// NChord is frost, not liquid: every liquid-glass path is gated here and takes its fallback.
+// shortcut: the engine is still compiled in; delete it once CI is green.
+fun isGlassSupported(sdkInt: Int = Build.VERSION.SDK_INT): Boolean = false
 
 /** Whether Android classifies this device as low-RAM. */
 fun isLowRamDevice(context: Context): Boolean =

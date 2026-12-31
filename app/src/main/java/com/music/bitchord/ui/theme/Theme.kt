@@ -16,68 +16,66 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
-import com.music.bitchord.R
 import com.music.bitchord.data.settings.AppSettings
 import com.music.bitchord.ui.components.LocalScriptFontFamilies
 import com.music.bitchord.ui.components.ScriptFontFamilies
 
-// Apple Music's signature red. No longer the primary accent, but kept for the
-// spots (Replay's rank badge) that want that specific red regardless of theme.
-val AccentRed = Color(0xFFFA2D48)
+val AccentRed = NColor.Accent
 
 private val DarkColors = darkColorScheme(
-    primary = Color.White,
-    onPrimary = Color.Black,
-    background = Color.Black,
-    onBackground = Color.White,
-    surface = Color(0xFF0D0D0F),
-    onSurface = Color.White,
-    surfaceVariant = Color(0xFF1C1C1E),
-    onSurfaceVariant = Color(0xFF8E8E93),
-    outline = Color(0xFF2C2C2E),
+    primary = NColor.Accent,
+    onPrimary = NColor.White,
+    primaryContainer = NColor.AccentContainerDark,
+    onPrimaryContainer = NColor.TextDark,
+    background = NColor.Black,
+    onBackground = NColor.TextDark,
+    surface = NColor.Carbon,
+    onSurface = NColor.TextDark,
+    surfaceVariant = NColor.CarbonElevated,
+    onSurfaceVariant = NColor.MutedDark,
+    surfaceContainer = NColor.Carbon,
+    surfaceContainerHigh = NColor.CarbonElevated,
+    outline = NColor.BorderDark,
 )
 
 private val LightColors = lightColorScheme(
-    primary = Color.Black,
-    onPrimary = Color.White,
-    background = Color.White,
-    onBackground = Color.Black,
-    surface = Color(0xFFF7F7F9),
-    onSurface = Color.Black,
-    surfaceVariant = Color(0xFFF2F2F7),
-    onSurfaceVariant = Color(0xFF6E6E73),
-    outline = Color(0xFFE5E5EA),
+    primary = NColor.Accent,
+    onPrimary = NColor.White,
+    primaryContainer = NColor.AccentContainerLight,
+    onPrimaryContainer = NColor.Ink,
+    background = NColor.Paper,
+    onBackground = NColor.Ink,
+    surface = NColor.White,
+    onSurface = NColor.Ink,
+    surfaceVariant = NColor.PaperElevated,
+    onSurfaceVariant = NColor.MutedLight,
+    surfaceContainer = NColor.White,
+    surfaceContainerHigh = NColor.PaperElevated,
+    outline = NColor.BorderLight,
 )
 
-/**
- * SF Pro Display, the face Apple Music itself is set in. Only the weights the
- * type scale actually asks for are bundled; Compose synthesises nothing, so a
- * missing weight would silently fall back to the nearest one shipped.
- */
-val SFProDisplay = FontFamily(
-    Font(R.font.sf_pro_display_regular, FontWeight.W400),
-    Font(R.font.sf_pro_display_medium, FontWeight.W500),
-    Font(R.font.sf_pro_display_semibold, FontWeight.W600),
-    Font(R.font.sf_pro_display_bold, FontWeight.W700),
-    Font(R.font.sf_pro_display_heavy, FontWeight.W800),
-)
+private fun style(
+    family: FontFamily,
+    weight: FontWeight,
+    size: Int,
+    tracking: Double = 0.0,
+) = TextStyle(fontFamily = family, fontWeight = weight, fontSize = size.sp, letterSpacing = tracking.sp)
 
-// Heavy, tight typography — the backbone of the Apple Music look.
-private val BitChordTypography = Typography(
-    displayLarge = TextStyle(fontWeight = FontWeight.W800, fontSize = 34.sp, letterSpacing = (-0.8).sp),
-    headlineLarge = TextStyle(fontWeight = FontWeight.W800, fontSize = 30.sp, letterSpacing = (-0.7).sp),
-    headlineMedium = TextStyle(fontWeight = FontWeight.W700, fontSize = 22.sp, letterSpacing = (-0.4).sp),
-    titleLarge = TextStyle(fontWeight = FontWeight.W700, fontSize = 20.sp, letterSpacing = (-0.3).sp),
-    titleMedium = TextStyle(fontWeight = FontWeight.W600, fontSize = 16.sp, letterSpacing = (-0.2).sp),
-    bodyLarge = TextStyle(fontWeight = FontWeight.W400, fontSize = 16.sp),
-    bodyMedium = TextStyle(fontWeight = FontWeight.W400, fontSize = 14.sp),
-    labelMedium = TextStyle(fontWeight = FontWeight.W600, fontSize = 12.sp),
-    labelSmall = TextStyle(fontWeight = FontWeight.W600, fontSize = 11.sp),
-).withFamily(SFProDisplay)
+// docs/NCHORD_DESIGN_LANGUAGE.md §4.
+private val NChordTypography = Typography().withFamily(NGrotesk).copy(
+    displayLarge = style(NDoto, FontWeight.W700, 40),
+    headlineLarge = style(NDoto, FontWeight.W700, 28),
+    headlineMedium = style(NGrotesk, FontWeight.W700, 22, -0.2),
+    titleLarge = style(NGrotesk, FontWeight.W600, 18, -0.1),
+    titleMedium = style(NGrotesk, FontWeight.W600, 16),
+    bodyLarge = style(NGrotesk, FontWeight.W400, 15),
+    bodyMedium = style(NGrotesk, FontWeight.W400, 14),
+    labelMedium = style(NGrotesk, FontWeight.W500, 12, 0.02),
+    labelSmall = style(NGrotesk, FontWeight.W500, 11, 0.08),
+)
 
 /** Applies [family] to every style in the scale, so nothing is left on Roboto. */
 private fun Typography.withFamily(family: FontFamily) = Typography(
@@ -128,7 +126,9 @@ fun BitChordTheme(
     CompositionLocalProvider(LocalScriptFontFamilies provides scriptFamilies) {
         MaterialTheme(
             colorScheme = if (darkTheme) DarkColors else LightColors,
-            typography = BitChordTypography.withFamily(family),
+            // The default face keeps Doto titles; a chosen face replaces everything.
+            typography = if (family == NGrotesk) NChordTypography else NChordTypography.withFamily(family),
+            shapes = NShapes,
             content = content,
         )
     }

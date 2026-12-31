@@ -9,7 +9,7 @@ import java.io.File
 /**
  * The faces the app can be set in.
  *
- * The default is the one Apple Music itself is set in. The others are here
+ * The default is NChord's own. The others are here
  * because a listener who wants a different face should not have to leave the
  * app: a serif for long lyrics, the Classipod face for the older shell, and a
  * face of their own from anywhere on the device.
@@ -19,7 +19,7 @@ import java.io.File
  */
 object AppFonts {
 
-    /** The default: SF Pro Display, as Apple Music sets it. */
+    /** The default: Space Grotesk, with Doto titles. */
     const val CHOICE_DEFAULT = "default"
 
     /** The platform's own face. */
@@ -93,8 +93,8 @@ object AppFonts {
         CHOICE_SYSTEM -> FontFamily.Default
         CHOICE_SERIF -> FontFamily.Serif
         CHOICE_ROUNDED -> Rounded
-        CHOICE_CUSTOM -> custom(customPath) ?: SFProDisplay
-        else -> SFProDisplay
+        CHOICE_CUSTOM -> custom(customPath) ?: NGrotesk
+        else -> NGrotesk
     }
 
     /**

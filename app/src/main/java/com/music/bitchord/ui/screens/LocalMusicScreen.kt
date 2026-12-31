@@ -1711,11 +1711,11 @@ private fun DownloadSelectionBar(
             Icon(
                 Icons.Rounded.Delete,
                 contentDescription = null,
-                tint = Color(0xFFFF453A),
+                tint = Color(0xFFD71921),
                 modifier = Modifier.size(18.dp),
             )
             Spacer(Modifier.width(4.dp))
-            Text(stringResource(R.string.delete), color = Color(0xFFFF453A))
+            Text(stringResource(R.string.delete), color = Color(0xFFD71921))
         }
         TextButton(onClick = onCancel) { Text(stringResource(R.string.cancel)) }
     }
