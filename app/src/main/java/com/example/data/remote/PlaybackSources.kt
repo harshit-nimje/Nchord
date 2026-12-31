@@ -8,17 +8,17 @@ import java.net.URL
 
 /** Playback source choice plus one user-supplied add-on. No add-ons are bundled. */
 object PlaybackSources {
-    lateinit var app: Context
-    private val prefs get() = app.getSharedPreferences("playback_sources", Context.MODE_PRIVATE)
+    @Volatile var app: Context? = null
+    private val prefs get() = app?.getSharedPreferences("playback_sources", Context.MODE_PRIVATE)
     fun init(context: Context) { app = context.applicationContext }
 
     var spotifyOnly: Boolean
-        get() = prefs.getBoolean("spotify_only", false)
-        set(v) = prefs.edit().putBoolean("spotify_only", v).apply()
+        get() = prefs?.getBoolean("spotify_only", false) ?: false
+        set(v) { prefs?.edit()?.putBoolean("spotify_only", v)?.apply() }
     var useAddon: Boolean
-        get() = prefs.getBoolean("use_addon", false)
-        set(v) = prefs.edit().putBoolean("use_addon", v).apply()
-    val addonName: String? get() = prefs.getString("addon_name", null)
+        get() = prefs?.getBoolean("use_addon", false) ?: false
+        set(v) { prefs?.edit()?.putBoolean("use_addon", v)?.apply() }
+    val addonName: String? get() = prefs?.getString("addon_name", null)
 
     private fun get(url: String): String {
         val c = URL(url).openConnection() as HttpURLConnection
@@ -40,7 +40,7 @@ object PlaybackSources {
         require(search.startsWith("http") && "{query}" in search) { "search must be a URL containing {query}" }
         query(search, "test") // must answer with JSON
         val name = m.optString("name", "Add-on")
-        prefs.edit().putString("addon_name", name).putString("addon_search", search).apply()
+        prefs?.edit()?.putString("addon_name", name)?.putString("addon_search", search)?.apply()
         "$name works"
     } catch (e: Exception) {
         "Failed: ${e.message}"
@@ -49,7 +49,7 @@ object PlaybackSources {
     /** Search reply: {"url":"https://..","format":"flac"}. Null drops to the next rung. Blocking. */
     fun lossless(q: String, durationMs: Long): ResolvedStreamResult? {
         if (!useAddon) return null
-        val search = prefs.getString("addon_search", null) ?: return null
+        val search = prefs?.getString("addon_search", null) ?: return null
         return try {
             val r = query(search, q)
             val url = r.getString("url")

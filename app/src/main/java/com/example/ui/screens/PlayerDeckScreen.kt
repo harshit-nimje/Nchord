@@ -1420,6 +1420,10 @@ private fun rememberLivePlaybackPositionMs(
     val latestIsBuffering by rememberUpdatedState(audioState.isBuffering)
 
     LaunchedEffect(audioState.isPlaying, trackId, active) {
+        if (!active || !audioState.isPlaying) {
+            livePositionMs = latestAnchorPos
+            return@LaunchedEffect
+        }
         var last = withFrameNanos { it }
         var exact = latestAnchorPos.toDouble()
         var seen = latestAnchorPos

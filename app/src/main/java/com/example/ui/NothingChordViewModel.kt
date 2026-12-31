@@ -1977,7 +1977,9 @@ class NothingChordViewModel(
             playTrackJob = viewModelScope.launch {
                 val error = repository.playOnSpotify(effectiveQueue.drop(from))
                 if (error == null) audioEngine.mirrorRemote(track, 0L, track.durationMs, true)
-                android.widget.Toast.makeText(com.example.data.remote.PlaybackSources.app, error ?: "Playing on Spotify", android.widget.Toast.LENGTH_SHORT).show()
+                com.example.data.remote.PlaybackSources.app?.let { app ->
+                    android.widget.Toast.makeText(app, error ?: "Playing on Spotify", android.widget.Toast.LENGTH_SHORT).show()
+                }
             }
             return
         }
