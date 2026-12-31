@@ -211,9 +211,10 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
                 val apk = UpdateChecker.download(context, info)
                 if (apk == null) {
                     updateStatus = "Download failed"
-                } else {
+                } else if (UpdateChecker.install(context, apk)) {
                     updateStatus = "Installer opened for v${info.version}"
-                    UpdateChecker.install(context, apk)
+                } else {
+                    updateStatus = "Allow installs for NChord, then tap Check again"
                 }
             }
         }
