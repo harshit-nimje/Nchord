@@ -5,7 +5,6 @@ import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,7 +33,11 @@ import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalHapticFeedback
 import com.example.domain.SwipeModel
 import coil.compose.AsyncImage
-import com.example.data.model.TrackItem
+import com.example.data.remote.PreviewCard
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import kotlinx.coroutines.delay
 import com.example.ui.theme.GeistFontFamily
 import com.example.ui.theme.NdotFontFamily
 import kotlin.math.abs
@@ -48,50 +51,52 @@ private fun Dot(text: String, size: Int = 14, color: Color = Color.White, modifi
 
 @Composable
 fun SwipeScreen(
-    deck: List<TrackItem>,
+    deck: List<PreviewCard>,
+    onEnter: () -> Unit,
     onLoad: () -> Unit,
-    onPlay: (TrackItem) -> Unit,
-    onSwipe: (TrackItem, Boolean?) -> Unit,
+    onShow: () -> Unit,
+    onSwipe: (PreviewCard, Boolean?) -> Unit,
+    onToggle: () -> Unit,
+    playback: () -> Pair<Float, Boolean>,
+    onPause: () -> Unit,
+    onUndo: () -> Unit,
+    onShuffle: () -> Unit,
     onLeave: () -> Unit,
     stats: () -> SwipeModel.Stats,
     modifier: Modifier = Modifier
 ) {
     var showStats by remember { mutableStateOf(false) }
-    var command by remember { mutableStateOf<Pair<String, Boolean?>?>(null) }
     val pull = remember { mutableFloatStateOf(0f) }
     val top = deck.firstOrNull()
-    LaunchedEffect(Unit) { onLoad() }
-    LaunchedEffect(top?.id, showStats) {
+    LaunchedEffect(Unit) { onEnter() }
+    LaunchedEffect(deck.take(3).map { it.track.id }, showStats) {
         pull.floatValue = 0f
-        if (!showStats) top?.let(onPlay)
+        if (!showStats) onShow()
     }
     DisposableEffect(Unit) { onDispose(onLeave) }
-    Column(modifier.background(Color.Black).statusBarsPadding().padding(20.dp).padding(bottom = 110.dp)) {
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { onPause() }
+    Column(modifier.background(Color.Black).statusBarsPadding().padding(20.dp).padding(bottom = 90.dp)) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Dot(if (showStats) "STATS" else "SWIPE", 34)
-            TextButton(onClick = { showStats = !showStats; if (showStats) onLeave() }) {
-                Dot(if (showStats) "DECK" else "STATS", color = Color.Gray)
+            Row {
+                if (!showStats) {
+                    TextButton(onClick = onUndo) { Dot("↶", 26, Color.Gray) }
+                    TextButton(onClick = onShuffle) { Dot("⤨", 26, Color.Gray) }
+                }
+                TextButton(onClick = { showStats = !showStats; if (showStats) onPause() }) {
+                    Dot(if (showStats) "DECK" else "STATS", color = Color.Gray)
+                }
             }
         }
         Crossfade(showStats, Modifier.weight(1f), label = "page") { statsPage ->
             if (statsPage) StatsPage(remember { stats() })
             else Box(Modifier.fillMaxSize().padding(vertical = 20.dp)) {
-                if (top == null) TextButton(onClick = onLoad, modifier = Modifier.align(Alignment.Center)) { Dot("LOAD CARDS") }
-                deck.take(3).withIndex().reversed().forEach { (depth, track) ->
-                    key(track.id) {
-                        SwipeCard(track, depth, pull, command?.takeIf { it.first == track.id }, onSwipe)
+                if (top == null) TextButton(onClick = onLoad, modifier = Modifier.align(Alignment.Center)) { Dot("LOADING · TAP TO RETRY", 14, Color.Gray) }
+                deck.take(3).withIndex().reversed().forEach { (depth, card) ->
+                    key(card.track.id) {
+                        SwipeCard(card, depth, pull, onSwipe, onToggle, playback)
                     }
                 }
-            }
-        }
-        if (!showStats && top != null) Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
-            listOf("✕" to false, "–" to null, "♥" to true).forEach { (glyph, liked) ->
-                Box(
-                    Modifier.size(68.dp).clip(RoundedCornerShape(50)).background(if (liked == true) Red else Color(0xFF111111))
-                        .border(1.dp, Color(0xFF333333), RoundedCornerShape(50))
-                        .clickable { command = top.id to liked },
-                    Alignment.Center
-                ) { Dot(glyph, 26) }
             }
         }
     }
@@ -99,12 +104,18 @@ fun SwipeScreen(
 
 @Composable
 private fun SwipeCard(
-    track: TrackItem,
+    card: PreviewCard,
     depth: Int,
     pull: MutableFloatState,
-    command: Pair<String, Boolean?>?,
-    onSwipe: (TrackItem, Boolean?) -> Unit
+    onSwipe: (PreviewCard, Boolean?) -> Unit,
+    onToggle: () -> Unit,
+    playback: () -> Pair<Float, Boolean>
 ) {
+    val track = card.track
+    var now by remember { mutableStateOf(0f to false) }
+    LaunchedEffect(depth) {
+        while (depth == 0) { now = playback(); delay(100) }
+    }
     val offset = remember { Animatable(Offset.Zero, Offset.VectorConverter) }
     val enter = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
@@ -126,11 +137,11 @@ private fun SwipeCard(
             null -> Offset(offset.value.x, -height * 1.4f)
         }
         offset.animateTo(target, spring(stiffness = 180f, visibilityThreshold = Offset(8f, 8f)), velocity)
-        onSwipe(track, liked)
+        onSwipe(card, liked)
     }
-    LaunchedEffect(command) { if (command != null && depth == 0) fly(command.second, Offset.Zero) }
-
     val drag = if (depth != 0) Modifier else Modifier.pointerInput(track.id) {
+        detectTapGestures { onToggle() }
+    }.pointerInput(track.id) {
         width = size.width.toFloat()
         height = size.height.toFloat()
         var pos = Offset.Zero
@@ -185,7 +196,7 @@ private fun SwipeCard(
             alpha = enter.value.coerceIn(0f, 1f)
         }.shadow(24.dp, shape).clip(shape).background(Color(0xFF0D0D0D)).border(1.dp, Color(0x33FFFFFF), shape)
     ) {
-        AsyncImage(track.artworkUrl.replace("100x100", "600x600"), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        AsyncImage(track.artworkUrl, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to Color.Black)))
         Canvas(Modifier.fillMaxWidth().height(90.dp)) {
             val step = 12.dp.toPx()
@@ -201,6 +212,14 @@ private fun SwipeCard(
             Spacer(Modifier.height(10.dp))
             Text(track.title, color = Color.White, fontFamily = GeistFontFamily, fontSize = 28.sp, lineHeight = 32.sp, maxLines = 2)
             Text(track.artist, color = Color.LightGray, fontFamily = GeistFontFamily, fontSize = 16.sp, maxLines = 1)
+            Spacer(Modifier.height(16.dp))
+            if (depth == 0) {
+                Dot(if (now.second) "▮▮ PLAYING" else "▶ TAP TO PLAY", 12, Color.LightGray)
+                Spacer(Modifier.height(8.dp))
+                Box(Modifier.fillMaxWidth().height(3.dp).background(Color(0x33FFFFFF))) {
+                    Box(Modifier.fillMaxWidth(now.first).fillMaxHeight().background(Red))
+                }
+            }
         }
     }
 }

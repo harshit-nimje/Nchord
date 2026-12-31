@@ -676,7 +676,7 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
                         }
 
                         AnimatedVisibility(
-                            visible = hasActiveTrack,
+                            visible = hasActiveTrack && uiState.activeTab != NothingTab.SWIPE,
                             enter = fadeIn(tween(220, easing = com.example.ui.theme.SoftEase)) + slideInVertically(spring(stiffness = Spring.StiffnessMediumLow)) { it / 2 },
                             exit = fadeOut(tween(160, easing = com.example.ui.theme.SoftEase)) + slideOutVertically { it / 2 }
                         ) {
@@ -1055,7 +1055,7 @@ private fun ExpandedMainStage(
                 }
 
                 AnimatedVisibility(
-                    visible = hasActiveTrack,
+                    visible = hasActiveTrack && uiState.activeTab != NothingTab.SWIPE,
                     enter = fadeIn(tween(220, easing = com.example.ui.theme.SoftEase)) + slideInVertically(spring(stiffness = Spring.StiffnessMediumLow)) { it / 2 },
                     exit = fadeOut(tween(160, easing = com.example.ui.theme.SoftEase)) + slideOutVertically { it / 2 }
                 ) {
@@ -1294,10 +1294,16 @@ private fun AnimatedTabContent(
 
             NothingTab.SWIPE -> com.example.ui.screens.SwipeScreen(
                 deck = viewModel.deck.collectAsStateWithLifecycle().value,
+                onEnter = viewModel::enterSwipe,
                 onLoad = viewModel::loadDeck,
-                onPlay = viewModel::playCard,
+                onShow = viewModel::showCards,
                 onSwipe = viewModel::swipe,
-                onLeave = viewModel::pausePreview,
+                onToggle = viewModel::togglePreview,
+                playback = viewModel::previewState,
+                onPause = viewModel::pausePreview,
+                onUndo = viewModel::undoSwipe,
+                onShuffle = viewModel::shuffleDeck,
+                onLeave = viewModel::leaveSwipe,
                 stats = viewModel::tasteStats,
                 modifier = Modifier.fillMaxSize()
             )

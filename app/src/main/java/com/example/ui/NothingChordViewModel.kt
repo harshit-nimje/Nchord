@@ -1,5 +1,8 @@
 package com.example.ui
 
+import kotlinx.coroutines.awaitAll
+import com.example.data.remote.PreviewCard
+import com.example.data.remote.PreviewApi
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
@@ -1957,10 +1960,8 @@ class NothingChordViewModel(
         track: TrackItem,
         contextQueue: List<TrackItem> = listOf(track),
         silentFeedback: Boolean = false,
-        startIndex: Int? = null,
-        preview: Boolean = false
+        startIndex: Int? = null
     ) {
-        previewId = track.id.takeIf { preview }
         triggerConfirmHaptic()
         playTrackJob?.cancel()
         retryJob?.cancel()
@@ -2074,13 +2075,6 @@ class NothingChordViewModel(
                 bitPerfectUsb = currentSettings.bitPerfectUsbDac,
                 allowRetryCallback = true
             )
-
-            if (preview) {
-                kotlinx.coroutines.withTimeoutOrNull(2_500L) { lyricsJob.join() }
-                previewHookMs = hookMs(_uiState.value.lyrics, enrichedTrack.durationMs)
-                audioEngine.seekTo(previewHookMs)
-                return@launch
-            }
 
             // Record recent playlist/collection tile when playing inside a collection page
             _uiState.value.activeCollectionPage?.let { activePage ->
@@ -2310,11 +2304,6 @@ class NothingChordViewModel(
 
     private fun handleTrackCompleted() {
         val state = _uiState.value
-        if (previewId != null) {
-            audioEngine.seekTo(previewHookMs)
-            audioEngine.togglePlayPause()
-            return
-        }
         if (state.sleepTimerRemainingMinutes == -1) {
             _uiState.update { it.copy(sleepTimerRemainingMinutes = null) }
             emitFeedback("Sleep timer ended playback")
@@ -2391,24 +2380,28 @@ class NothingChordViewModel(
     }
 
     // ---- Swipe deck ----
-    private var previewId: String? = null
-    private var previewHookMs = 0L
-    private var deckJob: Job? = null
-    private val _deck = MutableStateFlow<List<TrackItem>>(emptyList())
-    val deck: StateFlow<List<TrackItem>> = _deck
     private val model = com.example.domain.SwipeModel.shared
+    private val previews = com.example.player.PreviewPlayer(appContext)
+    private val _deck = MutableStateFlow<List<PreviewCard>>(emptyList())
+    val deck: StateFlow<List<PreviewCard>> = _deck
+    private class Undo(val card: PreviewCard, val restore: () -> Unit, val saved: Boolean)
+    private val undos = ArrayDeque<Undo>()
+    private val shown = HashSet<String>()
+    private var deckJob: Job? = null
+    private var genreTurn = (0..20).random()
     private fun hour() = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+
+    init { viewModelScope.launch { trackListening() } }
 
     /** Counts audible time, not position, so seeking ahead earns nothing. */
     private suspend fun trackListening() {
         var track: TrackItem? = null
-        var preview = false
         var heard = 0L
         var last = 0L
         var dur = 0L
         suspend fun flush() {
             val t = track ?: return
-            if (preview || dur <= 0L || com.example.data.remote.PlaybackSources.spotifyOnly) return
+            if (dur <= 0L || com.example.data.remote.PlaybackSources.spotifyOnly) return
             // Instant skips are stored but too noisy to train on.
             if (heard < 2_000L) return repository.setListened(t.id, heard)
             val w = com.example.domain.TasteAndSearchRankingEngine.listenWeight(heard, dur)
@@ -2423,7 +2416,6 @@ class NothingChordViewModel(
             if (t?.id != track?.id || replay) {
                 flush()
                 track = t
-                preview = t?.id == previewId
                 heard = 0L
                 dur = 0L
             } else if (s.isPlaying && pos - last in 1L..2_500L) {
@@ -2436,48 +2428,88 @@ class NothingChordViewModel(
 
     fun tasteStats() = model.stats()
 
-    fun pausePreview() {
-        if (previewId != null && audioEngine.state.value.isPlaying) audioEngine.togglePlayPause()
-    }
-
-    init { viewModelScope.launch { trackListening() } }
-
-    /** First repeated synced lyric line is usually the chorus; else 30% in. */
-    private fun hookMs(lyrics: List<com.example.data.model.LyricLine>, durationMs: Long): Long {
-        val chorus = lyrics.filter { it.isSynced && it.text.trim().length > 8 }
-            .groupBy { it.text.trim().lowercase() }.values
-            .filter { it.size > 1 }
-            .minOfOrNull { it.first().timestampMs }
-        return chorus?.takeIf { it < durationMs * 0.7 } ?: (durationMs * 0.3).toLong()
+    fun enterSwipe() {
+        if (audioEngine.state.value.isPlaying) audioEngine.togglePlayPause()
+        loadDeck()
     }
 
     fun loadDeck() {
-        if (_deck.value.size > 4 || deckJob?.isActive == true) return
+        if (_deck.value.size >= 8 || deckJob?.isActive == true) return
         deckJob = viewModelScope.launch {
-            val explore = listOf("indie", "hip hop", "electronic", "rock", "r&b", "pop", "bollywood", "jazz")
-            val seeds = userTasteProfile.value.topAffinityArtists.shuffled().take(3) + explore.shuffled().take(2)
-            val have = _deck.value.map { it.id }.toSet()
-            val fresh = seeds.flatMap { repository.searchStreamingCatalog(it, limit = 8).getOrDefault(emptyList()) }
-                .distinctBy { it.id }
-                .filter { it.isPlayable && it.id !in model.seen && it.id !in have }
-                .sortedByDescending { model.deckScore(it, hour()) }
-                .take(12)
-            _deck.value = _deck.value + fresh
+            val genres = listOf("pop", "hip hop", "indie", "electronic", "rock", "r&b", "bollywood", "jazz",
+                "punjabi", "k-pop", "latin", "metal", "folk", "classical", "afrobeats", "lofi", "soul", "country")
+            val liked = (model.stats().phaseNow.map { it.first } + userTasteProfile.value.topAffinityArtists)
+                .distinct().shuffled().take(3)
+            // Rotating genres guarantee range over time, whatever the taste says.
+            val explore = List(if (liked.isEmpty()) 6 else 3) { genres[genreTurn++ % genres.size] }
+            val (known, fresh) = withContext(Dispatchers.IO) {
+                suspend fun fetch(terms: List<String>) = coroutineScope {
+                    terms.map { async { PreviewApi.search(it, (0..3).random() * 15) } }.awaitAll().flatten()
+                }
+                fetch(liked) to fetch(explore)
+            }
+            val artists = _deck.value.map { it.track.artist.lowercase() }.toHashSet()
+            fun pick(pool: List<PreviewCard>, n: Int): List<PreviewCard> {
+                pool.forEach { model.traits[it.track.id] = listOf("g:" + it.genre, "e:" + it.year) }
+                return pool.filter { it.track.id !in model.seen && it.track.id !in shown }
+                    .sortedByDescending { model.deckScore(it.track, hour()) }
+                    .filter { artists.add(it.track.artist.lowercase()) }
+                    .take(n)
+            }
+            val mine = pick(known, 8)
+            val new = pick(fresh, 12 - mine.size).shuffled()
+            // Every third card explores.
+            val mixed = ArrayList<PreviewCard>()
+            val m = mine.iterator()
+            val x = new.iterator()
+            while (m.hasNext() || x.hasNext()) {
+                repeat(2) { if (m.hasNext()) mixed.add(m.next()) }
+                if (x.hasNext()) mixed.add(x.next())
+            }
+            shown.addAll(mixed.map { it.track.id })
+            _deck.value = _deck.value + mixed
         }
     }
 
-    fun playCard(track: TrackItem) {
-        playTrackFromContext(track, listOf(track), silentFeedback = true, preview = true)
-        viewModelScope.launch { _deck.value.drop(1).take(2).forEach { repository.prewarmTrackStream(it) } }
-    }
+    fun showCards() = previews.show(_deck.value)
+    fun togglePreview() = previews.toggle()
+    fun previewState() = previews.state()
+    fun pausePreview() = previews.pause()
+    fun leaveSwipe() = previews.release()
 
     /** liked = null means mid: seen, no weight change. */
-    fun swipe(track: TrackItem, liked: Boolean?) {
+    fun swipe(card: PreviewCard, liked: Boolean?) {
         triggerHaptic()
-        if (liked != null) model.learn(track, liked, 1f, hour())
+        val restore = model.checkpoint()
+        val save = liked == true && card.track.id !in savedTrackIds.value
+        undos.addLast(Undo(card, restore, save))
+        if (undos.size > 20) undos.removeFirst()
+        if (liked != null) model.learn(card.track, liked, 1f, hour())
         model.tally(liked)
-        model.markSeen(track.id)
-        _deck.value = _deck.value.filterNot { it.id == track.id }
+        model.markSeen(card.track.id)
+        if (save) viewModelScope.launch {
+            repository.toggleSaveTrack(card.track)
+            emitFeedback("Added to Liked")
+        }
+        _deck.value = _deck.value.filterNot { it.track.id == card.track.id }
+        loadDeck()
+    }
+
+    fun undoSwipe() {
+        val u = undos.removeLastOrNull() ?: return
+        triggerHaptic()
+        u.restore()
+        if (u.saved) viewModelScope.launch {
+            if (u.card.track.id in savedTrackIds.value) repository.toggleSaveTrack(u.card.track)
+        }
+        _deck.value = listOf(u.card) + _deck.value
+    }
+
+    fun shuffleDeck() {
+        triggerConfirmHaptic()
+        deckJob?.cancel()
+        previews.release()
+        _deck.value = emptyList()
         loadDeck()
     }
 
@@ -2670,6 +2702,7 @@ class NothingChordViewModel(
     }
 
     override fun onCleared() {
+        previews.release()
         super.onCleared()
         audioEngine.release()
     }

@@ -12,11 +12,13 @@ class SwipeModel {
     val count = HashMap<String, Int>()
     val seen = LinkedHashSet<String>()
     var updatedAt = 0L
+    /** Genre and era per card id, for this session. */
+    val traits = HashMap<String, List<String>>()
     var onChange: () -> Unit = {}
 
     private fun keys(t: TrackItem, hour: Int): List<String> {
         val a = t.artist.substringBefore(",").trim().lowercase()
-        return listOf("a:$a", "h${hour / 6}:$a", "d:${t.durationMs / 60_000}")
+        return listOf("a:$a", "h${hour / 6}:$a", "d:${t.durationMs / 60_000}") + traits[t.id].orEmpty()
     }
 
     @Synchronized
@@ -71,6 +73,19 @@ class SwipeModel {
             count["#true"] ?: 0, count["#null"] ?: 0, count["#false"] ?: 0, top(long), top(phase),
             block?.let { "${it * 6}:00 – ${it * 6 + 6}:00" } ?: "—"
         )
+    }
+
+    /** Returns a function that puts the model back as it is now. */
+    @Synchronized
+    fun checkpoint(): () -> Unit {
+        val l = HashMap(long); val p = HashMap(phase); val c = HashMap(count); val s = LinkedHashSet(seen); val at = updatedAt
+        return {
+            synchronized(this) {
+                long.clear(); long.putAll(l); phase.clear(); phase.putAll(p)
+                count.clear(); count.putAll(c); seen.clear(); seen.addAll(s); updatedAt = at
+                onChange()
+            }
+        }
     }
 
     companion object { val shared = SwipeModel() }
