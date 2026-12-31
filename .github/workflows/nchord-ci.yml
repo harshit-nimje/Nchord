@@ -78,6 +78,16 @@ jobs:
           echo "release_tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "publish_release=$PUBLISH" >> "$GITHUB_OUTPUT"
 
+      # A CI build must not carry the release's own version: with the same versionCode
+      # Android treats it as the installed release, and the in-app updater compares equal.
+      - name: Stamp CI build version
+        if: steps.meta.outputs.release_tag == 'ci'
+        run: |
+          BASE_NAME=$(grep -oP 'versionName = "\K[^"]+' app/build.gradle.kts | head -1)
+          CI_CODE=$((100000 + GITHUB_RUN_NUMBER))
+          sed -i -E "s|versionCode = [0-9]+|versionCode = ${CI_CODE}|; s|versionName = \"[^\"]*\"|versionName = \"${BASE_NAME}-ci.${GITHUB_RUN_NUMBER}\"|" app/build.gradle.kts
+          grep -n 'versionCode\|versionName' app/build.gradle.kts | head -2
+
       - name: Prepare .env configuration
         env:
           OPT_LASTFM_KEY: ${{ secrets.LASTFM_API_KEY }}
