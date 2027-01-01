@@ -23,7 +23,7 @@ fun PlaybackSourcePicker(
     onConnect: () -> Unit
 ) {
     SegmentedControl(
-        options = listOf("Best quality", "Spotify app"),
+        options = listOf("Best quality", "Spotify"),
         selected = if (spotifyOnly) 1 else 0,
         onSelect = { onSelect(it == 1) },
         tag = { if (it == 0) "source_best" else "source_spotify" }
@@ -31,7 +31,7 @@ fun PlaybackSourcePicker(
     Text(
         text = when {
             !spotifyOnly -> "Downloads first, then lossless, then built-in sources."
-            spotifyConnected -> "Songs play in your Spotify app. Needs Premium."
+            spotifyConnected -> "Songs stream from Spotify inside NChord. Needs Premium."
             else -> "Connect your Spotify account to use this."
         },
         style = MaterialTheme.typography.bodySmall,

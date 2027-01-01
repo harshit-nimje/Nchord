@@ -312,6 +312,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStop() {
+        super.onStop()
+        com.example.data.remote.GoogleAccount.init(applicationContext)
+        com.example.data.remote.GoogleAccount.syncInBackground()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -320,7 +326,11 @@ class MainActivity : ComponentActivity() {
 
     private fun consumeOAuthIntentIfPresent(targetIntent: Intent?) {
         val uri = targetIntent?.data ?: return
-        if (uri.scheme == "nothingchord" && uri.host == "callback") {
+        if (uri.scheme == packageName) {
+            targetIntent.data = null
+            setIntent(targetIntent)
+            com.example.data.remote.GoogleAccount.handleRedirect(applicationContext, uri)
+        } else if (uri.scheme == "nothingchord" && uri.host == "callback") {
             targetIntent.data = null
             setIntent(targetIntent)
             viewModel.handleIncomingOAuthIntent(uri)

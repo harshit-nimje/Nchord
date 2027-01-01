@@ -40,6 +40,9 @@ interface MusicDao {
     @Query("SELECT * FROM scrobble_history ORDER BY playedAt DESC LIMIT 500")
     fun observeAllScrobbles(): Flow<List<ScrobbleEntity>>
 
+    @Query("SELECT * FROM scrobble_history ORDER BY playedAt DESC")
+    fun observeFullHistory(): Flow<List<ScrobbleEntity>>
+
     @Query("SELECT COUNT(*) FROM scrobble_history")
     fun observeTotalScrobbleCount(): Flow<Int>
 

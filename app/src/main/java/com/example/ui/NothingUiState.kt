@@ -161,6 +161,7 @@ data class NothingUiState(
     val moodTracks: List<TrackItem> = emptyList(),
     val isDiscoverLoading: Boolean = true,
     val isMoodRefreshing: Boolean = false,
+    val isNeedleRefreshing: Boolean = false,
     val discoverError: String? = null,
 
     // Universal Collection Stack (Playlists, Albums, Artists)

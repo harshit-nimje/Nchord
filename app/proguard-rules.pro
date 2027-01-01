@@ -36,3 +36,6 @@
 
 # Enum names are persisted and read back with valueOf()
 -keepclassmembers enum com.example.** { *; }
+
+# In-app Spotify player: the WebView bridge is called from JavaScript only.
+-keepclassmembers class * { @android.webkit.JavascriptInterface <methods>; }

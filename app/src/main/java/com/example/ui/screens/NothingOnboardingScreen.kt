@@ -51,7 +51,8 @@ fun NothingOnboardingScreen(
     onWifiQuality: (AudioQualityTier) -> Unit,
     onMobileQuality: (AudioQualityTier) -> Unit,
     onTheme: (Boolean) -> Unit,
-    onFinishOnboarding: (List<String>) -> Unit
+    onFinishOnboarding: (List<String>) -> Unit,
+    onConnectSpotify: (clientId: String, picks: List<String>) -> Unit = { _, _ -> }
 ) {
     var step by rememberSaveable { mutableIntStateOf(0) }
     var picked by rememberSaveable { mutableStateOf(ArrayList(settings.favoriteArtists)) }
@@ -121,13 +122,39 @@ fun NothingOnboardingScreen(
                         }
                     }
                     else -> {
-                        Heading("one optional thing.", "Notifications put play, pause and skip on your lock screen and shade.")
+                        Heading("optional things.", "All of these can wait. Notifications put play, pause and skip on your lock screen.")
                         Chip(if (allowed) "Notifications on" else "Allow notifications", allowed) {
                             if (!allowed && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                                 permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                             }
                         }
-                        Label("SPOTIFY AND SCROBBLING CAN BE CONNECTED LATER IN SETTINGS.")
+                        Label("YOUTUBE")
+                        com.example.ui.components.GoogleAccountCard()
+                        Label("SPOTIFY")
+                        var spotifyId by rememberSaveable { mutableStateOf("") }
+                        androidx.compose.material3.OutlinedTextField(
+                            value = spotifyId, onValueChange = { spotifyId = it }, singleLine = true,
+                            label = { Text("Spotify client ID") }, modifier = Modifier.fillMaxWidth()
+                        )
+                        Text(
+                            "Redirect URI for your Spotify app: nothingchord://callback",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Chip("Connect Spotify", false) { onConnectSpotify(spotifyId, picked) }
+                            Chip("Sign up", false) {
+                                runCatching {
+                                    context.startActivity(
+                                        android.content.Intent(
+                                            android.content.Intent.ACTION_VIEW,
+                                            android.net.Uri.parse("https://www.spotify.com/signup")
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        Label("SCROBBLING LIVES IN SETTINGS.")
                     }
                 }
             }

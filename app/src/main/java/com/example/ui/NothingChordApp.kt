@@ -1,5 +1,8 @@
 package com.example.ui
 
+import androidx.compose.ui.unit.Dp
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Animatable
 import androidx.compose.ui.graphics.isSpecified
 import androidx.lifecycle.repeatOnLifecycle
 import android.content.Intent
@@ -136,7 +139,9 @@ private data class DockItemSpec(
     val activeIcon: ImageVector,
     val inactiveIcon: ImageVector,
     val contentDesc: String,
-    val testTag: String
+    val testTag: String,
+    /** Material glyphs fill their box differently; this makes them look the same size. */
+    val iconSize: Dp = 26.dp
 )
 
 private val DOCK_ITEMS = listOf(
@@ -162,7 +167,8 @@ private val DOCK_ITEMS = listOf(
         Icons.Filled.LibraryMusic,
         Icons.Outlined.LibraryMusic,
         "Library",
-        "nav_tab_library"
+        "nav_tab_library",
+        23.5.dp
     ),
     DockItemSpec(
         NothingTab.SWIPE,
@@ -170,7 +176,8 @@ private val DOCK_ITEMS = listOf(
         Icons.Filled.Style,
         Icons.Outlined.Style,
         "Swipe",
-        "nav_tab_swipe"
+        "nav_tab_swipe",
+        23.5.dp
     ),
     DockItemSpec(
         NothingTab.SOURCES,
@@ -289,7 +296,10 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
             onWifiQuality = { viewModel.setAudioQualityTier(it) },
             onMobileQuality = { viewModel.setMobileAudioQualityTier(it) },
             onTheme = { viewModel.setOledDarkMode(it) },
-            onFinishOnboarding = { viewModel.completeOnboarding(it) }
+            onFinishOnboarding = { viewModel.completeOnboarding(it) },
+            onConnectSpotify = { clientId, picks -> viewModel.connectSpotifyFromOnboarding(clientId, picks) { uri ->
+                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) }
+            } }
         )
         return
     }
@@ -730,16 +740,7 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
                             .padding(horizontal = 20.dp, vertical = 12.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        AnimatedVisibility(
-                            visible = uiState.feedbackMessage != null,
-                            enter = fadeIn(tween(160, easing = com.example.ui.theme.SoftEase)) + scaleIn(initialScale = 0.92f),
-                            exit = fadeOut(tween(150, easing = com.example.ui.theme.SoftEase)) + scaleOut(targetScale = 0.92f)
-                        ) {
-                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                NothingFeedbackPill(message = uiState.feedbackMessage.orEmpty())
-                                Spacer(modifier = Modifier.height(10.dp))
-                            }
-                        }
+                        FeedbackToast(uiState.feedbackMessage)
 
                         AnimatedVisibility(
                             visible = hasActiveTrack && uiState.activeTab != NothingTab.SWIPE,
@@ -1112,16 +1113,7 @@ private fun ExpandedMainStage(
                     .windowInsetsPadding(WindowInsets.navigationBars),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                AnimatedVisibility(
-                    visible = uiState.feedbackMessage != null,
-                    enter = fadeIn(tween(160, easing = com.example.ui.theme.SoftEase)) + scaleIn(initialScale = 0.92f),
-                    exit = fadeOut(tween(150, easing = com.example.ui.theme.SoftEase)) + scaleOut(targetScale = 0.92f)
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        NothingFeedbackPill(message = uiState.feedbackMessage.orEmpty())
-                        Spacer(modifier = Modifier.height(10.dp))
-                    }
-                }
+                FeedbackToast(uiState.feedbackMessage)
 
                 AnimatedVisibility(
                     visible = hasActiveTrack && uiState.activeTab != NothingTab.SWIPE,
@@ -1151,6 +1143,29 @@ private fun ExpandedMainStage(
     }
 }
 
+/** Keeps the last message while leaving, so the pill never shrinks empty on its way out. */
+@Composable
+private fun FeedbackToast(message: String?) {
+    var last by remember { mutableStateOf("") }
+    if (message != null) last = message
+    AnimatedVisibility(
+        visible = message != null,
+        enter = slideInVertically(spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessLow)) { it } +
+            fadeIn(tween(380)) + scaleIn(spring(dampingRatio = 0.7f, stiffness = Spring.StiffnessLow), initialScale = 0.85f),
+        exit = slideOutVertically(tween(460, easing = FastOutSlowInEasing)) { it / 2 } +
+            fadeOut(tween(420)) + scaleOut(tween(460), targetScale = 0.92f)
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            AnimatedContent(
+                targetState = last,
+                transitionSpec = { fadeIn(tween(300, delayMillis = 90)) togetherWith fadeOut(tween(160)) },
+                label = "toast_text"
+            ) { NothingFeedbackPill(message = it) }
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+    }
+}
+
 /**
  * Pure-White Native Translucent Heavy-Blur Floating Dock:
  * - Uses [FrostedGlassCapsule] (heavy 44dp Clamp-blurred backdrop + pure white translucency + subtle micrograin).
@@ -1166,14 +1181,18 @@ private fun FrostedGlassDock(
     val itemSize = 48.dp
     val itemSpacing = 4.dp
 
-    val pillOffsetX by animateDpAsState(
-        targetValue = (itemSize + itemSpacing) * activeIndex,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMedium
-        ),
-        label = "dock_pill_glide"
-    )
+    // The puck glides along the dock while lifting toward the viewer, then settles on landing.
+    val position = remember { Animatable(activeIndex.toFloat()) }
+    val lift = remember { Animatable(0f) }
+    LaunchedEffect(activeIndex) {
+        if (position.value == activeIndex.toFloat()) {
+            lift.animateTo(0f)
+            return@LaunchedEffect
+        }
+        launch { position.animateTo(activeIndex.toFloat(), tween(520, easing = FastOutSlowInEasing)) }
+        lift.animateTo(1f, tween(220, easing = FastOutSlowInEasing))
+        lift.animateTo(0f, tween(340, easing = FastOutSlowInEasing))
+    }
 
     val activePillColor = if (isDark) Color.White else Color(0xFF0A0A0C)
     val activeIconColor = if (isDark) Color(0xFF09090B) else Color.White
@@ -1186,7 +1205,10 @@ private fun FrostedGlassDock(
             Box(
                 modifier = Modifier
                     .graphicsLayer {
-                        translationX = pillOffsetX.toPx()
+                        translationX = position.value * (itemSize + itemSpacing).toPx()
+                        translationY = -3.dp.toPx() * lift.value
+                        scaleX = 1f + 0.18f * lift.value
+                        scaleY = scaleX
                     }
                     .size(itemSize)
                     .clip(CircleShape)
@@ -1197,16 +1219,12 @@ private fun FrostedGlassDock(
                 horizontalArrangement = Arrangement.spacedBy(itemSpacing),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                DOCK_ITEMS.forEach { spec ->
+                DOCK_ITEMS.forEachIndexed { index, spec ->
                     val selected = activeTab == spec.tab
-                    val iconTint by animateColorAsState(
-                        targetValue = if (selected) {
-                            activeIconColor
-                        } else {
-                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.80f)
-                        },
-                        animationSpec = tween(180, easing = com.example.ui.theme.SoftEase),
-                        label = "dock_icon_tint"
+                    // 1 when the puck is right under this icon, so the tint follows the puck exactly.
+                    val under = (1f - kotlin.math.abs(position.value - index)).coerceIn(0f, 1f)
+                    val iconTint = androidx.compose.ui.graphics.lerp(
+                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.80f), activeIconColor, under
                     )
 
                     Box(
@@ -1226,7 +1244,14 @@ private fun FrostedGlassDock(
                             imageVector = if (selected) spec.activeIcon else spec.inactiveIcon,
                             contentDescription = spec.contentDesc,
                             tint = iconTint,
-                            modifier = Modifier.size(21.dp)
+                            modifier = Modifier
+                                .size(spec.iconSize)
+                                .graphicsLayer {
+                                    val grow = 1f + 0.18f * lift.value * under
+                                    scaleX = grow
+                                    scaleY = grow
+                                    translationY = -3.dp.toPx() * lift.value * under
+                                }
                         )
                     }
                 }
@@ -1382,6 +1407,7 @@ private fun AnimatedTabContent(
             // Studio Tab: Minimal Nothing OS Acoustic Atelier & Telemetry (No Playback Speed Controls)
             NothingTab.SOURCES -> com.example.ui.screens.StudioScreen(
                 loadSpotify = viewModel::spotifyLive,
+                history = viewModel.studioHistory.collectAsStateWithLifecycle().value,
                 snapshot = insightsSnapshot,
                 scrobblerState = scrobblerState,
                 spotifyProfile = uiState.spotifyProfile,

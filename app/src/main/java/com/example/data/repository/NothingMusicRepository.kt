@@ -119,6 +119,8 @@ class NothingMusicRepository(
 
     val allScrobblesFlow: Flow<List<ScrobbleEntity>> = musicDao.observeAllScrobbles()
 
+    val fullHistoryFlow: Flow<List<ScrobbleEntity>> = musicDao.observeFullHistory()
+
     val pendingScrobblesCountFlow: Flow<Int> = musicDao.observePendingScrobbleCount()
 
     val scrobblerCredsFlow = prefsStore.scrobblerCredsFlow
@@ -239,7 +241,7 @@ class NothingMusicRepository(
     }
 
     /** Live account stats; each call fails on its own so one missing scope doesn't blank the rest. */
-    suspend fun spotifyLive(): com.example.data.remote.SpotifyLive? {
+    suspend fun spotifyLive(range: String = "short_term"): com.example.data.remote.SpotifyLive? {
         val bearer = getValidSpotifyBearer() ?: return null
         suspend fun <T> safe(block: suspend () -> T): T? = try { block() }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -250,8 +252,8 @@ class NothingMusicRepository(
         return com.example.data.remote.SpotifyLive(
             nowPlaying = state?.takeIf { it.isPlaying == true }?.item?.let(::label),
             device = state?.device?.name,
-            topArtists = safe { spotifyWebApi.getTopArtists(bearer).items.map { it.name } }.orEmpty(),
-            topTracks = safe { spotifyWebApi.getTopTracks(bearer, 5).items.map(::label) }.orEmpty(),
+            topArtists = safe { spotifyWebApi.getTopArtists(bearer, range).items.map { it.name } }.orEmpty(),
+            topTracks = safe { spotifyWebApi.getTopTracks(bearer, 5, range).items.map(::label) }.orEmpty(),
             recent = safe { spotifyWebApi.getRecentlyPlayed(bearer).items.mapNotNull { it.track?.let(::label) } }.orEmpty()
         )
     }
@@ -263,38 +265,26 @@ class NothingMusicRepository(
         if (bearer == null) "Connect Spotify first" else {
             val uris = tracks.take(5).mapNotNull { resolveSpotifyTrackIdIfNeeded(it, bearer) }.map { "spotify:track:$it" }
             if (uris.isEmpty()) "Not found on Spotify" else {
-                // An idle Spotify app is listed but not "active", so the device has to be named.
-                val device = spotifyDeviceId(bearer)
-                val reply = spotifyWebApi.playUris(bearer, mapOf("uris" to uris), device)
-                when {
-                    reply.isSuccessful -> null
-                    reply.code() == 404 -> openInSpotifyApp(uris.first())
-                    else -> spotifyPlayError(reply.code(), reply.errorBody()?.string().orEmpty())
+                // NChord is its own Connect device; the Spotify app is never launched.
+                val device = com.example.data.remote.PlaybackSources.app?.let { app ->
+                    com.example.player.SpotifyWebPlayer.deviceId(app) { getValidSpotifyBearer() }
+                }
+                if (device == null) {
+                    "In-app Spotify needs Premium. Reconnect Spotify once to allow streaming"
+                } else {
+                    var reply = spotifyWebApi.playUris(bearer, mapOf("uris" to uris), device)
+                    // A brand-new device can take a moment to register.
+                    if (reply.code() == 404) {
+                        kotlinx.coroutines.delay(1500)
+                        reply = spotifyWebApi.playUris(bearer, mapOf("uris" to uris), device)
+                    }
+                    if (reply.isSuccessful) null
+                    else spotifyPlayError(reply.code(), reply.errorBody()?.string().orEmpty())
                 }
             }
         }
     } catch (e: kotlinx.coroutines.CancellationException) { throw e }
     catch (e: Exception) { "Spotify playback failed" } }
-
-    private fun spotifyDeviceId(bearer: String): String? {
-        val list = spotifyGetJson("https://api.spotify.com/v1/me/player/devices", bearer)?.optJSONArray("devices")
-        val devices = (0 until (list?.length() ?: 0)).mapNotNull { list?.optJSONObject(it) }
-            .filter { !it.optBoolean("is_restricted") }
-        val pick = devices.firstOrNull { it.optBoolean("is_active") }
-            ?: devices.firstOrNull { it.optString("type").equals("Smartphone", true) }
-            ?: devices.firstOrNull()
-        return pick?.optString("id")?.takeIf { it.isNotBlank() }
-    }
-
-    /** No device to control: hand the song to the Spotify app, which also wakes it up. */
-    private fun openInSpotifyApp(uri: String): String = runCatching {
-        com.example.data.remote.PlaybackSources.app!!.startActivity(
-            android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(uri))
-                .setPackage("com.spotify.music")
-                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
-        "Opened in Spotify. Come back and play again to control it here"
-    }.getOrDefault("Open Spotify on any device, then try again")
 
     private fun spotifyPlayError(code: Int, body: String): String {
         val error = runCatching { JSONObject(body).getJSONObject("error") }.getOrNull()

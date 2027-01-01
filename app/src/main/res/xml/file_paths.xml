@@ -2,4 +2,6 @@
 <paths>
     <!-- the in-app updater downloads release APKs here -->
     <cache-path name="updates" path="updates/" />
+    <!-- Studio stats image -->
+    <cache-path name="share" path="share/" />
 </paths>

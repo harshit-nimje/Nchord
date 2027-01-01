@@ -413,6 +413,8 @@ class NothingAudioEngine(private val context: Context) {
 
         loadNotificationArtworkAsync(track, myToken)
         AudioDsp.currentTrackId = track.id
+        com.example.audio.SpatialAudioProcessor.speakerOutput =
+            com.example.audio.OutputRoute.kindOf(context) == com.example.audio.AudioRouting.Kind.PHONE
 
         val routeName = queryHardwareOutputRoute(bitPerfectUsb)
         val telemetry = StreamQualityTelemetry(

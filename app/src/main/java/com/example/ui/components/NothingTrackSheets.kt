@@ -120,7 +120,7 @@ fun NothingTrackOptionsSheet(
     qualityLabel: String? = null,
     onToggleAudioStats: () -> Unit = {}
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     val context = androidx.compose.ui.platform.LocalContext.current
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     var showDevices by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }

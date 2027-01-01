@@ -206,7 +206,7 @@ fun SourcesAndGlyphScreen(
                     }
                 }
 
-                // Quality and add-ons mean nothing while the Spotify app does the playing.
+                // Quality and add-ons mean nothing while Spotify does the streaming.
                 if (!spotifyOnly) {
                     item(key = "quality") {
                         SettingsSection("Streaming quality") {
@@ -274,6 +274,9 @@ fun SourcesAndGlyphScreen(
             }
 
             1 -> {
+                item(key = "google") {
+                    SettingsSection("YouTube & backup") { com.example.ui.components.GoogleAccountCard() }
+                }
                 item(key = "spotify") {
                     SettingsSection("Spotify") {
                         uiState.spotifyStatusBanner?.takeIf { it.isNotBlank() }?.let {

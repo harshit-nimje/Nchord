@@ -281,6 +281,13 @@ class NothingChordViewModel(
         initialValue = InsightsSnapshot()
     )
 
+    /** Every play ever logged, for the Studio page's range and month views. */
+    val studioHistory = repository.fullHistoryFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = emptyList()
+    )
+
     val glyphSettings: StateFlow<GlyphSettings> = repository.glyphSettingsFlow.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
@@ -451,7 +458,7 @@ class NothingChordViewModel(
         feedbackJob?.cancel()
         _uiState.update { it.copy(feedbackMessage = message) }
         feedbackJob = viewModelScope.launch {
-            delay(1900L)
+            delay(2800L)
             _uiState.update { state ->
                 if (state.feedbackMessage == message) state.copy(feedbackMessage = null) else state
             }
@@ -574,20 +581,27 @@ class NothingChordViewModel(
     fun refreshNeedleDrops() {
         if (needleJob?.isActive == true) return
         triggerHaptic()
-        emitFeedback("Digging for new drops…")
+        _uiState.update { it.copy(isNeedleRefreshing = true) }
         needleJob = viewModelScope.launch {
-            val state = _uiState.value
-            needleSeen.addAll(state.moodTracks.map { it.id })
-            val seeds = computePersonalizedArtistSeeds(
-                channelId = state.selectedMoodId,
-                fallbackSeeds = glyphSettings.value.favoriteArtists
-            ).shuffled().take(4)
-            val found = seeds.flatMap { repository.searchStreamingCatalog(it, limit = 20).getOrDefault(emptyList()) }
-                .distinctBy { it.id }
-            var fresh = found.filter { it.id !in needleSeen }
-            if (fresh.size < 8) { needleSeen.clear(); fresh = found }
-            if (fresh.isEmpty()) emitFeedback("No new drops right now")
-            else _uiState.update { it.copy(moodTracks = fresh.shuffled().take(18)) }
+            try {
+                val state = _uiState.value
+                needleSeen.addAll(state.moodTracks.map { it.id })
+                val seeds = computePersonalizedArtistSeeds(
+                    channelId = state.selectedMoodId,
+                    fallbackSeeds = glyphSettings.value.favoriteArtists
+                ).shuffled().take(4)
+                // One search per artist, all at once: this used to wait for each in turn.
+                val found = coroutineScope {
+                    seeds.map { async { repository.searchStreamingCatalog(it, limit = 20).getOrDefault(emptyList()) } }
+                        .flatMap { it.await() }
+                }.distinctBy { it.id }
+                var fresh = found.filter { it.id !in needleSeen }
+                if (fresh.size < 8) { needleSeen.clear(); fresh = found }
+                if (fresh.isEmpty()) emitFeedback("No new drops right now")
+                else _uiState.update { it.copy(moodTracks = fresh.shuffled().take(18)) }
+            } finally {
+                _uiState.update { it.copy(isNeedleRefreshing = false) }
+            }
         }
     }
 
@@ -1864,6 +1878,13 @@ class NothingChordViewModel(
         }
     }
 
+    /** Saves the artist picks first: finishing the Spotify round trip also finishes onboarding. */
+    fun connectSpotifyFromOnboarding(clientId: String, picks: List<String>, onLaunchBrowser: (Uri) -> Unit) {
+        viewModelScope.launch { repository.setFavoriteArtists(picks) }
+        if (clientId.isBlank()) emitFeedback("Paste your Spotify client ID first")
+        else launchSpotifyOAuth(clientId, onLaunchBrowser)
+    }
+
     fun handleIncomingOAuthIntent(uri: Uri?) {
         if (uri == null) return
         if (uri.scheme == "nothingchord" && uri.host == "callback") {
@@ -2011,7 +2032,7 @@ class NothingChordViewModel(
                 val error = repository.playOnSpotify(effectiveQueue.drop(from))
                 if (error == null) audioEngine.mirrorRemote(track, 0L, track.durationMs, true)
                 com.example.data.remote.PlaybackSources.app?.let { app ->
-                    android.widget.Toast.makeText(app, error ?: "Playing on Spotify", android.widget.Toast.LENGTH_SHORT).show()
+                    android.widget.Toast.makeText(app, error ?: "Playing in NChord via Spotify", android.widget.Toast.LENGTH_SHORT).show()
                 }
             }
             return
@@ -2871,5 +2892,5 @@ class NothingChordViewModel(
         )
     }
 
-    suspend fun spotifyLive() = repository.spotifyLive()
+    suspend fun spotifyLive(range: String) = repository.spotifyLive(range)
 }

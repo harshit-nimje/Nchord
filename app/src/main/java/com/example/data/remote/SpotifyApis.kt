@@ -161,8 +161,11 @@ data class SpotifyLive(
 )
 
 interface SpotifyWebApi {
-    @GET("v1/me/top/artists?limit=5&time_range=short_term")
-    suspend fun getTopArtists(@Header("Authorization") bearer: String): SpotifyPagingArtistsDto
+    @GET("v1/me/top/artists?limit=5")
+    suspend fun getTopArtists(
+        @Header("Authorization") bearer: String,
+        @retrofit2.http.Query("time_range") range: String = "short_term"
+    ): SpotifyPagingArtistsDto
 
     @GET("v1/me/player/recently-played?limit=8")
     suspend fun getRecentlyPlayed(@Header("Authorization") bearer: String): SpotifyPagingSavedTracksDto

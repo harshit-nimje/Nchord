@@ -1,5 +1,13 @@
 package com.example.ui.screens
 
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -137,7 +145,7 @@ fun DiscoverScreen(
     onRefreshNeedleDrops: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val activeFilter = uiState.homeFeedFilter
+    val activeFilter = HomeFeedFilter.ALL
     var managedRecentTile by remember { mutableStateOf<RecentGridTile?>(null) }
     var managedCarouselPlaylist by remember { mutableStateOf<SuggestedPlaylist?>(null) }
 
@@ -276,6 +284,27 @@ fun DiscoverScreen(
         }
     }
 
+    val pickedTracks = remember(pickedSpotlightTrack, uiState.featuredTracks, uiState.moodTracks, unplayableTrackIds) {
+        val first = pickedSpotlightTrack ?: return@remember emptyList<TrackItem>()
+        val rest = TasteAndSearchRankingEngine.rankDiscoveryTracks(
+            tracks = uiState.featuredTracks + uiState.moodTracks,
+            profile = tasteProfile,
+            unplayableIds = unplayableTrackIds
+        ).filter { it.isPlayable && it.id !in unplayableTrackIds }
+        (listOf(first) + rest).distinctBy { it.id }.take(6)
+    }
+
+    val shelves = remember(tasteProfile.topAffinityArtists, hiddenPlaylistKeys) {
+        val clock = java.util.Calendar.getInstance()
+        com.example.domain.HomeShelves.build(
+            clock.get(java.util.Calendar.HOUR_OF_DAY),
+            clock.get(java.util.Calendar.DAY_OF_WEEK),
+            clock.get(java.util.Calendar.MONTH),
+            tasteProfile.topAffinityArtists
+        ).map { shelf -> shelf.copy(playlists = shelf.playlists.filterNot { isSuggestedPlaylistHidden(it, hiddenPlaylistKeys) }) }
+            .filter { it.playlists.isNotEmpty() }
+    }
+
     val visibleMoodTracks = remember(
         uiState.moodTracks,
         unplayableTrackIds,
@@ -301,62 +330,9 @@ fun DiscoverScreen(
         verticalArrangement = Arrangement.spacedBy(24.dp)
     ) {
 
-        // 1. Minimal Collector Filter Strip (All • Playlists • Spotify • YouTube • Offline) + Genre Pills
+        // 1. Genre pills
         item(key = "home_collector_filter_bar", contentType = "home_filter_bar") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 20.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    items(
-                        items = HomeFeedFilter.entries,
-                        key = { it.name },
-                        contentType = { "home_filter_pill" }
-                    ) { filter ->
-                        val selected = filter == activeFilter
-                        val bg by animateColorAsState(
-                            targetValue = if (selected) {
-                                MaterialTheme.colorScheme.onBackground
-                            } else {
-                                MaterialTheme.colorScheme.surface.copy(alpha = 0.92f)
-                            },
-                            animationSpec = tween(180, easing = com.example.ui.theme.SoftEase),
-                            label = "home_filter_bg"
-                        )
-                        val fg by animateColorAsState(
-                            targetValue = if (selected) {
-                                MaterialTheme.colorScheme.background
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                            animationSpec = tween(180, easing = com.example.ui.theme.SoftEase),
-                            label = "home_filter_fg"
-                        )
-
-                        Box(
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .clip(CircleShape)
-                                .background(bg)
-                                .border(
-                                    width = 0.8.dp,
-                                    color = if (selected) Color.Transparent else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
-                                    shape = CircleShape
-                                )
-                                .clickable { onSelectHomeFilter(filter) }
-                                .padding(horizontal = 16.dp, vertical = 8.dp)
-                                .testTag("home_filter_${filter.name.lowercase()}"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = filter.label,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = fg
-                            )
-                        }
-                    }
-                }
-
                 // Subtle Genre / Crate Selector Row
                 if (activeFilter != HomeFeedFilter.OFFLINE) {
                     LazyRow(
@@ -480,21 +456,19 @@ fun DiscoverScreen(
             return@LazyColumn
         }
 
-        // 4. "Picked for you" Collector Spotlight Card (Spotify Reference + Nothing Vinyl Language)
-        if (pickedSpotlightTrack != null) {
+        // 4. "Picked for you": one card at a time
+        if (pickedTracks.isNotEmpty()) {
             item(key = "picked_for_you_spotlight", contentType = "picked_spotlight") {
-                PickedForYouVinylCard(
-                    track = pickedSpotlightTrack,
-                    isSaved = pickedSpotlightTrack.id in savedIds,
-                    onOpenRelease = { onOpenAlbumForTrack(pickedSpotlightTrack) },
-                    onPlayNow = {
-                        val queue = (listOf(pickedSpotlightTrack) + uiState.featuredTracks).distinctBy { it.id }
-                        onPlayTrack(pickedSpotlightTrack, queue)
-                    },
-                    onToggleSave = { onToggleSave(pickedSpotlightTrack) },
-                    onMoreOptions = { onLongClickTrack(pickedSpotlightTrack) },
-                    modifier = Modifier.padding(horizontal = 20.dp)
-                )
+                PickedForYouDeck(pickedTracks) { track ->
+                    PickedForYouVinylCard(
+                        track = track,
+                        isSaved = track.id in savedIds,
+                        onOpenRelease = { onOpenAlbumForTrack(track) },
+                        onPlayNow = { onPlayTrack(track, (listOf(track) + uiState.featuredTracks).distinctBy { it.id }) },
+                        onToggleSave = { onToggleSave(track) },
+                        onMoreOptions = { onLongClickTrack(track) }
+                    )
+                }
             }
         }
 
@@ -554,6 +528,15 @@ fun DiscoverScreen(
             activeFilter == HomeFeedFilter.PLAYLISTS ||
             activeFilter == HomeFeedFilter.YOUTUBE
 
+        // Right now and this part of the week lead the shelves.
+        items(shelves.take(2), key = { "shelf_" + it.title }, contentType = { "playlist_carousel" }) { shelf ->
+            SquarePlaylistCarouselSection(
+                title = shelf.title, tag = shelf.title, playlists = shelf.playlists,
+                onOpenPlaylist = onOpenCarouselPlaylist,
+                onManagePlaylist = { pl -> managedCarouselPlaylist = pl }
+            )
+        }
+
         if (showNchord && nchordMixes.isNotEmpty()) {
             item(key = "carousel_nchord_soundtrack", contentType = "playlist_carousel") {
                 SquarePlaylistCarouselSection(
@@ -605,10 +588,20 @@ fun DiscoverScreen(
         // 7. Concise Needle-Drop Track Selection at Bottom of Collector Shelf
         if (activeFilter == HomeFeedFilter.ALL && visibleMoodTracks.isNotEmpty()) {
             item(key = "needle_drops_header", contentType = "section_header") {
-                SectionShelfHeader(
-                    title = stringResource(R.string.section_featured),
-                    onRefresh = onRefreshNeedleDrops
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    SectionShelfHeader(
+                        title = if (uiState.isNeedleRefreshing) "Digging for new drops" else stringResource(R.string.section_featured),
+                        onRefresh = onRefreshNeedleDrops,
+                        refreshing = uiState.isNeedleRefreshing
+                    )
+                    if (uiState.isNeedleRefreshing) {
+                        LinearProgressIndicator(
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f),
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(3.dp)
+                        )
+                    }
+                }
             }
             val tracksSubset = visibleMoodTracks.take(8)
             items(
@@ -630,9 +623,20 @@ fun DiscoverScreen(
                     onToggleSave = { onToggleSave(track) },
                     onSwipeAddToQueue = { onSwipeAddToQueue(track) },
                     onLongClick = { onLongClickTrack(track) },
-                    modifier = Modifier.padding(horizontal = 10.dp)
+                    modifier = Modifier
+                        .padding(horizontal = 10.dp)
+                        .graphicsLayer { alpha = if (uiState.isNeedleRefreshing) 0.35f else 1f }
                 )
             }
+        }
+
+        // 8. The rest of the situational shelves keep the page going.
+        items(shelves.drop(2), key = { "shelf_" + it.title }, contentType = { "playlist_carousel" }) { shelf ->
+            SquarePlaylistCarouselSection(
+                title = shelf.title, tag = shelf.title, playlists = shelf.playlists,
+                onOpenPlaylist = onOpenCarouselPlaylist,
+                onManagePlaylist = { pl -> managedCarouselPlaylist = pl }
+            )
         }
     }
 }
@@ -805,6 +809,54 @@ private fun RecentCompactPlaylistTile(
     }
 }
 
+/** One card at a time: the outgoing one sinks back while the next slides over the top of it. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PickedForYouDeck(tracks: List<TrackItem>, card: @Composable (TrackItem) -> Unit) {
+    val pager = rememberPagerState { tracks.size }
+    val haptic = LocalHapticFeedback.current
+    LaunchedEffect(pager.currentPage) {
+        if (pager.isScrollInProgress) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+            text = stringResource(R.string.section_picked_for_you),
+            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.padding(horizontal = 20.dp)
+        )
+        HorizontalPager(state = pager, contentPadding = PaddingValues(horizontal = 20.dp), pageSpacing = 12.dp) { page ->
+            Box(
+                Modifier.graphicsLayer {
+                    // Positive once this page has been swiped past.
+                    val past = (pager.currentPage - page) + pager.currentPageOffsetFraction
+                    if (past > 0f) {
+                        val t = past.coerceAtMost(1f)
+                        translationX = t * (size.width + 12.dp.toPx())
+                        scaleX = 1f - 0.12f * t
+                        scaleY = scaleX
+                        alpha = 1f - t
+                    } else {
+                        // The incoming card arrives slightly tilted and levels out as it lands.
+                        rotationZ = (-past).coerceAtMost(1f) * 4f
+                    }
+                }
+            ) { card(tracks[page]) }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
+            repeat(tracks.size) { i ->
+                Box(
+                    Modifier.size(width = if (i == pager.currentPage) 18.dp else 6.dp, height = 4.dp)
+                        .background(
+                            MaterialTheme.colorScheme.onBackground.copy(alpha = if (i == pager.currentPage) 1f else 0.25f),
+                            CircleShape
+                        )
+                )
+            }
+        }
+    }
+}
+
 /**
  * "Picked for you" Vinyl Collector Spotlight Card.
  * Directly inspired by the reference screenshot: bold section heading, square sleeve on left with subtle
@@ -835,12 +887,6 @@ private fun PickedForYouVinylCard(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text(
-            text = stringResource(R.string.section_picked_for_you),
-            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-            color = MaterialTheme.colorScheme.onBackground
-        )
-
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1033,7 +1079,8 @@ private fun SquarePlaylistCarouselSection(
 @Composable
 private fun SectionShelfHeader(
     title: String,
-    onRefresh: (() -> Unit)? = null
+    onRefresh: (() -> Unit)? = null,
+    refreshing: Boolean = false
 ) {
     Row(
         modifier = Modifier
@@ -1055,8 +1102,17 @@ private fun SectionShelfHeader(
         )
         if (onRefresh != null) {
             Spacer(modifier = Modifier.weight(1f))
-            IconButton(onClick = onRefresh) {
-                Icon(Icons.Filled.Refresh, "New suggestions", tint = MaterialTheme.colorScheme.onBackground)
+            val spin = if (refreshing) {
+                rememberInfiniteTransition(label = "refresh").animateFloat(
+                    0f, 360f, infiniteRepeatable(tween(800, easing = LinearEasing)), label = "spin"
+                ).value
+            } else 0f
+            IconButton(onClick = onRefresh, enabled = !refreshing) {
+                Icon(
+                    Icons.Filled.Refresh, "New suggestions",
+                    tint = if (refreshing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground,
+                    modifier = Modifier.graphicsLayer { rotationZ = spin }
+                )
             }
         }
     }
