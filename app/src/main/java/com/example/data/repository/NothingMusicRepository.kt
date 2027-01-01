@@ -256,7 +256,8 @@ class NothingMusicRepository(
     }
 
     /** Starts the tracks on a Spotify Connect device. Returns an error message, or null. */
-    suspend fun playOnSpotify(tracks: List<TrackItem>): String? = try {
+    // Off the main thread: the track lookup below is a blocking call, which Android refuses there.
+    suspend fun playOnSpotify(tracks: List<TrackItem>): String? = withContext(Dispatchers.IO) { try {
         val bearer = getValidSpotifyBearer()
         if (bearer == null) "Connect Spotify first" else {
             val uris = tracks.take(5).mapNotNull { resolveSpotifyTrackIdIfNeeded(it, bearer) }.map { "spotify:track:$it" }
@@ -272,16 +273,16 @@ class NothingMusicRepository(
             }
         }
     } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-    catch (e: Exception) { "Spotify playback failed" }
+    catch (e: Exception) { "Spotify playback failed" } }
 
-    private suspend fun spotifyDeviceId(bearer: String): String? = withContext(Dispatchers.IO) {
+    private fun spotifyDeviceId(bearer: String): String? {
         val list = spotifyGetJson("https://api.spotify.com/v1/me/player/devices", bearer)?.optJSONArray("devices")
         val devices = (0 until (list?.length() ?: 0)).mapNotNull { list?.optJSONObject(it) }
             .filter { !it.optBoolean("is_restricted") }
         val pick = devices.firstOrNull { it.optBoolean("is_active") }
             ?: devices.firstOrNull { it.optString("type").equals("Smartphone", true) }
             ?: devices.firstOrNull()
-        pick?.optString("id")?.takeIf { it.isNotBlank() }
+        return pick?.optString("id")?.takeIf { it.isNotBlank() }
     }
 
     /** No device to control: hand the song to the Spotify app, which also wakes it up. */
