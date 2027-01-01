@@ -17,6 +17,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
+import com.example.R
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,10 +33,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -100,7 +104,8 @@ fun SwipeScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { onPause() }
     Column(
         modifier.background(Color.Black).statusBarsPadding()
-            .padding(horizontal = 18.dp).padding(top = 12.dp, bottom = 92.dp)
+            // 88dp clears the floating dock and leaves the same 16dp as above the pill.
+            .padding(horizontal = 18.dp).navigationBarsPadding().padding(top = 12.dp, bottom = 88.dp)
     ) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             if (showStats) Dot("Stats", 30) else TasteReadout(taste)
@@ -113,8 +118,8 @@ fun SwipeScreen(
         Crossfade(showStats, Modifier.weight(1f), label = "page") { statsPage ->
             if (statsPage) StatsPage(remember { stats() })
             else Column(Modifier.fillMaxSize()) {
-                // Room at the top for the cards stacked behind to peek out.
-                Box(Modifier.weight(1f).fillMaxWidth().padding(top = 30.dp)) {
+                // Room underneath for the edges of the cards behind to peek out.
+                Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 22.dp)) {
                     if (top == null) {
                         Body("Loading… tap to retry", 14, Color.Gray, modifier = Modifier.align(Alignment.Center).clickable(onClick = onLoad))
                     }
@@ -127,26 +132,38 @@ fun SwipeScreen(
                     }
                 }
                 Spacer(Modifier.height(16.dp))
-                BottomBar(onUndo = onUndo, onShuffle = onShuffle)
+                BottomBar(onUndo = onUndo, onShuffle = onShuffle, modifier = Modifier.align(Alignment.CenterHorizontally))
             }
         }
     }
 }
 
+/** Text whose box hugs the glyphs, so stacked lines sit tight together. */
+@Composable
+private fun Tight(text: String, size: Int, font: FontFamily, color: Color, weight: FontWeight = FontWeight.Normal) =
+    Text(
+        text, color = color, fontFamily = font, fontSize = size.sp, fontWeight = weight, maxLines = 1,
+        style = TextStyle(
+            lineHeight = size.sp,
+            platformStyle = PlatformTextStyle(includeFontPadding = false),
+            lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both)
+        )
+    )
+
+/** The value sits right on top of its caption, both flush with the left edge. */
 @Composable
 private fun TasteReadout(t: com.example.ui.NothingChordViewModel.TasteMeter) {
     val shown by animateFloatAsState(t.value, spring(stiffness = 120f), label = "taste")
     val step = (t.delta * 100).let { kotlin.math.round(it).toInt() }
-    Column {
-        Body("Taste confidence · ${t.swipes} swipes", 12, Color.Gray)
-        Row(verticalAlignment = Alignment.Bottom) {
-            Dot("${(shown * 100).toInt()}%", 36)
-            if (step != 0) Body(
-                if (step > 0) " ▲$step" else " ▼${-step}", 13,
-                if (step > 0) Color.White else Red, FontWeight.SemiBold,
-                Modifier.padding(start = 6.dp, bottom = 4.dp)
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Tight("${(shown * 100).toInt()}%", 36, NdotFontFamily, Color.White, FontWeight.Bold)
+            if (step != 0) Tight(
+                if (step > 0) "▲$step" else "▼${-step}", 13, GeistFontFamily,
+                if (step > 0) Color.White else Red, FontWeight.SemiBold
             )
         }
+        Tight("Taste confidence · ${t.swipes} swipes", 12, GeistFontFamily, Color.Gray)
     }
 }
 
@@ -161,80 +178,27 @@ private fun PillButton(label: String, onClick: () -> Unit) {
     )
 }
 
+/** Undo and shuffle share one pill, split by a hairline. */
 @Composable
-private fun BottomBar(onUndo: () -> Unit, onShuffle: () -> Unit) {
+private fun BottomBar(onUndo: () -> Unit, onShuffle: () -> Unit, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(50)
     Row(
-        Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceEvenly,
+        modifier.height(56.dp).clip(shape).background(Surface).border(1.dp, Edge, shape),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        RoundIconButton(onClick = onUndo) { UndoGlyph() }
-        RoundIconButton(onClick = onShuffle) { ShuffleGlyph() }
+        PillHalf(R.drawable.ic_undo, "Undo last swipe", onUndo)
+        Box(Modifier.width(1.dp).height(24.dp).background(Edge))
+        PillHalf(R.drawable.ic_shuffle, "Shuffle deck", onShuffle)
     }
 }
 
 @Composable
-private fun RoundIconButton(onClick: () -> Unit, icon: @Composable () -> Unit) {
+private fun PillHalf(icon: Int, label: String, onClick: () -> Unit) {
     Box(
-        Modifier.size(44.dp).clip(CircleShape).background(Surface)
-            .border(1.dp, Edge, CircleShape)
-            .clickable(onClick = onClick),
+        Modifier.width(80.dp).fillMaxHeight().clickable(onClick = onClick),
         contentAlignment = Alignment.Center
-    ) { icon() }
-}
-
-/** A rounded U-turn arrow, pointing left. */
-@Composable
-private fun UndoGlyph() {
-    Canvas(Modifier.size(20.dp)) {
-        val s = size.minDimension
-        val stroke = Stroke(width = s * 0.13f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val line = Color(0xFFE6E6E6)
-        val path = Path().apply {
-            moveTo(s * 0.74f, s * 0.78f)
-            lineTo(s * 0.74f, s * 0.46f)
-            cubicTo(s * 0.74f, s * 0.24f, s * 0.62f, s * 0.22f, s * 0.44f, s * 0.22f)
-            lineTo(s * 0.26f, s * 0.22f)
-        }
-        drawPath(path, line, style = stroke)
-        val head = Path().apply {
-            moveTo(s * 0.40f, s * 0.10f)
-            lineTo(s * 0.24f, s * 0.22f)
-            lineTo(s * 0.40f, s * 0.34f)
-        }
-        drawPath(head, line, style = stroke)
-    }
-}
-
-/** Two crossing arrows, pointing right. */
-@Composable
-private fun ShuffleGlyph() {
-    Canvas(Modifier.size(20.dp)) {
-        val s = size.minDimension
-        val stroke = Stroke(width = s * 0.13f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        val line = Color(0xFFE6E6E6)
-        val upper = Path().apply {
-            moveTo(s * 0.14f, s * 0.30f)
-            lineTo(s * 0.36f, s * 0.30f)
-            cubicTo(s * 0.58f, s * 0.30f, s * 0.56f, s * 0.70f, s * 0.72f, s * 0.70f)
-            lineTo(s * 0.82f, s * 0.70f)
-        }
-        val lower = Path().apply {
-            moveTo(s * 0.14f, s * 0.70f)
-            lineTo(s * 0.36f, s * 0.70f)
-            cubicTo(s * 0.58f, s * 0.70f, s * 0.56f, s * 0.30f, s * 0.72f, s * 0.30f)
-            lineTo(s * 0.82f, s * 0.30f)
-        }
-        drawPath(upper, line, style = stroke)
-        drawPath(lower, line, style = stroke)
-        listOf(s * 0.70f to s * 0.18f, s * 0.70f to s * 0.58f).forEach { (x, y) ->
-            val head = Path().apply {
-                moveTo(x, y)
-                lineTo(x + s * 0.14f, y + s * 0.12f)
-                lineTo(x, y + s * 0.24f)
-            }
-            drawPath(head, line, style = stroke)
-        }
+    ) {
+        Icon(painterResource(icon), label, Modifier.size(24.dp), tint = Color(0xFFEDEDED))
     }
 }
 
@@ -323,15 +287,17 @@ private fun SwipeCard(
     Box(
         Modifier.fillMaxSize().then(drag).graphicsLayer {
             translationX = offset.value.x
-            // Back cards step up above the top card so the deck reads as a stack.
-            translationY = offset.value.y - level * 10.dp.toPx() + (1f - enter.value) * 60.dp.toPx()
+            // Back cards shrink towards their bottom edge and step down, so their edges show.
+            val back = level.coerceIn(0f, 1f)
+            transformOrigin = TransformOrigin(0.5f, 0.5f + 0.5f * back)
+            translationY = offset.value.y + level * 11.dp.toPx() + (1f - enter.value) * 60.dp.toPx()
             rotationZ = offset.value.x / width * 12f * spin
             rotationY = offset.value.x / width * 8f
             cameraDistance = 14f * density
-            val scale = 1f - level * 0.045f
+            val scale = 1f - level * 0.06f
             scaleX = scale
             scaleY = scale
-            alpha = enter.value.coerceIn(0f, 1f)
+            alpha = enter.value.coerceIn(0f, 1f) * (3f - level).coerceIn(0f, 1f)
         }.shadow(20.dp, shape).clip(shape).background(Color(0xFF0D0D0D)).border(1.dp, Color(0x33FFFFFF), shape)
     ) {
         AsyncImage(track.artworkUrl, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -346,9 +312,9 @@ private fun SwipeCard(
             )
         )
         DotWave(Modifier.fillMaxWidth().height(180.dp))
-        Column(Modifier.align(Alignment.TopStart).padding(20.dp)) {
-            Dot("${score.percent}%", 42)
-            Body(if (score.known) "Taste match" else "New artist", 12, Color(0xFFD0D0D0))
+        Column(Modifier.align(Alignment.TopStart).padding(20.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Tight("${score.percent}%", 42, NdotFontFamily, Color.White, FontWeight.Bold)
+            Tight(if (score.known) "Taste match" else "New artist", 12, GeistFontFamily, Color(0xFFD0D0D0))
         }
         Column(Modifier.align(Alignment.BottomStart).padding(20.dp)) {
             Body("More like ${track.artist}", 11, Color.White, modifier = Modifier.background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(50)).padding(horizontal = 10.dp, vertical = 5.dp))
@@ -368,6 +334,11 @@ private fun SwipeCard(
             }
         }
         VerdictOverlay { verdictFor(offset.value, width, height) }
+        // Cards underneath are flat grey, which lets their edges read against the black page.
+        if (depth > 0) Box(
+            Modifier.matchParentSize().graphicsLayer { alpha = level.coerceIn(0f, 1f) * 0.9f }
+                .background(if (depth == 1) Color(0xFF2E2E33) else Color(0xFF1D1D21))
+        )
     }
 }
 
@@ -437,28 +408,151 @@ private fun BoxScope.VerdictOverlay(read: () -> Pair<Verdict, Float>) {
 private fun StatsPage(s: SwipeModel.Stats) {
     val grow = remember { Animatable(0f) }
     LaunchedEffect(Unit) { grow.animateTo(1f, spring(dampingRatio = 0.8f, stiffness = 60f)) }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-            listOf("Liked" to s.likes, "Mid" to s.mids, "Nope" to s.hates).forEach { (label, n) ->
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Body("${(n * grow.value).toInt()}", 30, weight = FontWeight.SemiBold)
-                    Body(label, 12, Color.Gray)
+    val total = s.likes + s.mids + s.hates
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(28.dp)
+    ) {
+        Verdicts(s, total) { grow.value }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Tile("${(s.confidence * 100).toInt()}%", "Confidence", confidenceNote(s.confidence, total), Modifier.weight(1f))
+            Tile("${s.heard}", "Songs shown", s.bestMinutes?.let { "Sweet spot: $it–${it + 1} min" } ?: "Length still open", Modifier.weight(1f))
+        }
+        Section("When you like things") { DayParts(s.dayParts) { grow.value } }
+        Section("Genres") { Ranking(s.genres, "Swipe a few more to find your genres") { grow.value } }
+        Section("Artists") {
+            var recent by remember { mutableStateOf(false) }
+            Segments(listOf("All time", "Right now"), if (recent) 1 else 0) { recent = it == 1 }
+            Ranking(if (recent) s.phaseNow else s.allTime, "Like a song to start this list") { grow.value }
+        }
+        if (s.decades.isNotEmpty()) Section("Eras") { Ranking(s.decades, "") { grow.value } }
+        if (s.avoided.isNotEmpty()) Section("Steering away from") {
+            Body(s.avoided.joinToString("  ·  ") { titled(it) }, 14, Muted)
+        }
+    }
+}
+
+private fun titled(name: String) = name.split(" ").joinToString(" ") { it.replaceFirstChar(Char::uppercase) }
+
+private fun confidenceNote(value: Float, swipes: Int) = when {
+    swipes < 10 -> "Still learning you"
+    value >= 0.7f -> "Calls you well"
+    value >= 0.5f -> "Getting warmer"
+    else -> "You keep surprising it"
+}
+
+/** The headline: how many swipes, and how they split. */
+@Composable
+private fun Verdicts(s: SwipeModel.Stats, total: Int, grow: () -> Float) {
+    val parts = listOf(Triple("Liked", s.likes, Red), Triple("Mid", s.mids, Amber), Triple("Nope", s.hates, Color(0xFF6B6B70)))
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Tight("${(total * grow()).toInt()}", 64, NdotFontFamily, Color.White, FontWeight.Bold)
+            Tight(if (total == 1) "swipe" else "swipes", 14, GeistFontFamily, Color.Gray)
+        }
+        Row(Modifier.fillMaxWidth().height(10.dp).clip(RoundedCornerShape(50)).background(Surface), Arrangement.spacedBy(2.dp)) {
+            parts.forEach { (_, n, tint) ->
+                if (n > 0) Box(Modifier.weight(n.toFloat()).fillMaxHeight().background(tint))
+            }
+        }
+        Row(Modifier.fillMaxWidth()) {
+            parts.forEach { (label, n, tint) ->
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(8.dp).background(tint, CircleShape))
+                    Spacer(Modifier.width(8.dp))
+                    Body("$label $n", 13, weight = FontWeight.SemiBold)
+                    if (total > 0) Body("  ${n * 100 / total}%", 12, Color.Gray)
                 }
             }
         }
-        listOf("All time" to s.allTime, "Current phase" to s.phaseNow).forEach { (title, rows) ->
-            Body(title, 15, weight = FontWeight.SemiBold)
-            if (rows.isEmpty()) Body("No data yet", 13, Color.Gray)
-            val max = rows.maxOfOrNull { it.second } ?: 1f
-            rows.forEach { (name, value) ->
-                Column {
-                    Body(name, 14, modifier = Modifier.fillMaxWidth())
-                    Spacer(Modifier.height(6.dp))
-                    Box(Modifier.fillMaxWidth((value / max * grow.value).coerceIn(0.02f, 1f)).height(4.dp).clip(RoundedCornerShape(50)).background(Color.White))
+    }
+}
+
+@Composable
+private fun Tile(value: String, label: String, note: String, modifier: Modifier) {
+    val shape = RoundedCornerShape(20.dp)
+    Column(
+        modifier.clip(shape).background(Surface).border(1.dp, Edge, shape).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Tight(value, 30, NdotFontFamily, Color.White, FontWeight.Bold)
+        Tight(label, 13, GeistFontFamily, Color.White, FontWeight.SemiBold)
+        Tight(note, 11, GeistFontFamily, Color.Gray)
+    }
+}
+
+@Composable
+private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.fillMaxWidth().height(1.dp).background(Edge))
+        Body(title, 16, weight = FontWeight.SemiBold, modifier = Modifier.padding(top = 4.dp))
+        content()
+    }
+}
+
+/** Four columns of stacked dots, one per part of the day; the strongest is red. */
+@Composable
+private fun DayParts(values: List<Float>, grow: () -> Float) {
+    val max = values.maxOrNull() ?: 0f
+    val labels = listOf("Night" to "0–6", "Morning" to "6–12", "Afternoon" to "12–18", "Evening" to "18–24")
+    Row(Modifier.fillMaxWidth()) {
+        labels.forEachIndexed { i, (name, hours) ->
+            val share = if (max > 0f) values[i] / max else 0f
+            val best = max > 0f && values[i] == max
+            Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Canvas(Modifier.size(width = 30.dp, height = 70.dp)) {
+                    val step = 10.dp.toPx()
+                    val lit = (share * grow() * 7).let { kotlin.math.ceil(it).toInt() }
+                    for (row in 0 until 7) for (col in 0 until 3) {
+                        val on = row < lit
+                        drawCircle(
+                            if (!on) Color(0x24FFFFFF) else if (best) Red else Color.White,
+                            3.dp.toPx(), Offset((col + 0.5f) * step, size.height - (row + 0.5f) * step)
+                        )
+                    }
+                }
+                Tight(name, 12, GeistFontFamily, if (best) Color.White else Muted, if (best) FontWeight.SemiBold else FontWeight.Normal)
+                Tight(hours, 11, GeistFontFamily, Color.Gray)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Ranking(rows: List<Pair<String, Float>>, empty: String, grow: () -> Float) {
+    if (rows.isEmpty()) {
+        Body(empty, 13, Color.Gray)
+        return
+    }
+    val max = rows.maxOf { it.second }
+    rows.forEachIndexed { i, (name, value) ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.width(30.dp)) { Tight("${i + 1}", 16, NdotFontFamily, if (i == 0) Red else Color.Gray, FontWeight.Bold) }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+                    Body(titled(name), 14, modifier = Modifier.weight(1f))
+                    // Strength relative to your number one.
+                    Body("${(value / max * 100).toInt()}", 12, Color.Gray)
+                }
+                Box(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50)).background(Surface)) {
+                    Box(
+                        Modifier.fillMaxWidth((value / max * grow()).coerceIn(0.02f, 1f)).fillMaxHeight()
+                            .background(if (i == 0) Red else Color.White)
+                    )
                 }
             }
         }
-        Body("Peak hours", 15, weight = FontWeight.SemiBold)
-        Body(s.peakHours, 15, Muted)
+    }
+}
+
+@Composable
+private fun Segments(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    Row(Modifier.clip(RoundedCornerShape(50)).background(Surface).padding(3.dp)) {
+        labels.forEachIndexed { i, label ->
+            Box(
+                Modifier.clip(RoundedCornerShape(50)).background(if (i == selected) Color.White else Color.Transparent)
+                    .clickable { onSelect(i) }.padding(horizontal = 16.dp, vertical = 8.dp)
+            ) { Body(label, 12, if (i == selected) Color.Black else Muted, FontWeight.SemiBold) }
+        }
     }
 }

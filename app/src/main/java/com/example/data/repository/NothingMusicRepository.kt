@@ -255,17 +255,55 @@ class NothingMusicRepository(
         )
     }
 
-    /** Starts the tracks on the user's active Spotify device. Returns an error message, or null. */
-    suspend fun playOnSpotify(tracks: List<TrackItem>): String? = try {
+    /** Starts the tracks on a Spotify Connect device. Returns an error message, or null. */
+    // Off the main thread: the track lookup below is a blocking call, which Android refuses there.
+    suspend fun playOnSpotify(tracks: List<TrackItem>): String? = withContext(Dispatchers.IO) { try {
         val bearer = getValidSpotifyBearer()
         if (bearer == null) "Connect Spotify first" else {
             val uris = tracks.take(5).mapNotNull { resolveSpotifyTrackIdIfNeeded(it, bearer) }.map { "spotify:track:$it" }
-            if (uris.isEmpty()) "Not found on Spotify"
-            else if (spotifyWebApi.playUris(bearer, mapOf("uris" to uris)).isSuccessful) null
-            else "Open Spotify on a device (Premium needed)"
+            if (uris.isEmpty()) "Not found on Spotify" else {
+                // An idle Spotify app is listed but not "active", so the device has to be named.
+                val device = spotifyDeviceId(bearer)
+                val reply = spotifyWebApi.playUris(bearer, mapOf("uris" to uris), device)
+                when {
+                    reply.isSuccessful -> null
+                    reply.code() == 404 -> openInSpotifyApp(uris.first())
+                    else -> spotifyPlayError(reply.code(), reply.errorBody()?.string().orEmpty())
+                }
+            }
         }
     } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-    catch (e: Exception) { "Spotify playback failed" }
+    catch (e: Exception) { "Spotify playback failed" } }
+
+    private fun spotifyDeviceId(bearer: String): String? {
+        val list = spotifyGetJson("https://api.spotify.com/v1/me/player/devices", bearer)?.optJSONArray("devices")
+        val devices = (0 until (list?.length() ?: 0)).mapNotNull { list?.optJSONObject(it) }
+            .filter { !it.optBoolean("is_restricted") }
+        val pick = devices.firstOrNull { it.optBoolean("is_active") }
+            ?: devices.firstOrNull { it.optString("type").equals("Smartphone", true) }
+            ?: devices.firstOrNull()
+        return pick?.optString("id")?.takeIf { it.isNotBlank() }
+    }
+
+    /** No device to control: hand the song to the Spotify app, which also wakes it up. */
+    private fun openInSpotifyApp(uri: String): String = runCatching {
+        com.example.data.remote.PlaybackSources.app!!.startActivity(
+            android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(uri))
+                .setPackage("com.spotify.music")
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
+        "Opened in Spotify. Come back and play again to control it here"
+    }.getOrDefault("Open Spotify on any device, then try again")
+
+    private fun spotifyPlayError(code: Int, body: String): String {
+        val error = runCatching { JSONObject(body).getJSONObject("error") }.getOrNull()
+        val message = error?.optString("message").orEmpty()
+        return when {
+            error?.optString("reason") == "PREMIUM_REQUIRED" -> "Spotify says this account is not Premium"
+            code == 401 || message.contains("scope", true) -> "Disconnect and reconnect Spotify to allow playback"
+            else -> "Spotify: ${message.ifBlank { "error $code" }}"
+        }
+    }
 
     suspend fun spotifyState() = spotifyCall { spotifyWebApi.getPlaybackState(it).body() }
 
@@ -468,7 +506,7 @@ class NothingMusicRepository(
                     displayName = meJson.optString("display_name").ifBlank { userId.ifBlank { "Spotify User" } },
                     email = meJson.optString("email"),
                     avatarUrl = avatarUrl,
-                    productTier = meJson.optString("product", "free").uppercase(),
+                    productTier = meJson.optString("product").uppercase(),
                     followers = meJson.optJSONObject("followers")?.optInt("total", 0) ?: 0,
                     savedTracksCount = savedTotalCount,
                     syncedPlaylistsCount = playlists.size,

@@ -402,9 +402,14 @@ class ExampleRobolectricTest {
 
         composeTestRule.waitForIdle()
         // Scroll through lazy sections in Account & Settings to ensure every card & glass capsule composes cleanly
-        for (idx in 0..4) {
-            composeTestRule.onNodeWithTag("sources_hub_list").performScrollToIndex(idx)
+        for (tab in 0..2) {
+            composeTestRule.onNodeWithTag("sources_hub_list").performScrollToIndex(0)
+            composeTestRule.onNodeWithTag("settings_tab_$tab").performClick()
             composeTestRule.waitForIdle()
+            for (idx in 0..3) {
+                composeTestRule.onNodeWithTag("sources_hub_list").performScrollToIndex(idx)
+                composeTestRule.waitForIdle()
+            }
         }
     }
 
@@ -1028,6 +1033,8 @@ class ExampleRobolectricTest {
             }
         }
 
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("settings_tab_2").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("sources_hub_list")
             .performScrollToNode(androidx.compose.ui.test.hasTestTag("display_refresh_active_badge"))

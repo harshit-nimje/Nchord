@@ -92,19 +92,36 @@ class SwipeModel {
         count[k] = (count[k] ?: 0) + 1
     }
 
-    class Stats(val likes: Int, val mids: Int, val hates: Int, val allTime: List<Pair<String, Float>>, val phaseNow: List<Pair<String, Float>>, val peakHours: String)
+    class Stats(
+        val likes: Int, val mids: Int, val hates: Int,
+        val allTime: List<Pair<String, Float>>, val phaseNow: List<Pair<String, Float>>,
+        val genres: List<Pair<String, Float>>, val decades: List<Pair<String, Float>>,
+        val avoided: List<String>,
+        /** Liking per 6-hour block, midnight first. */
+        val dayParts: List<Float>,
+        /** The song length, in whole minutes, that gets liked most. */
+        val bestMinutes: Int?,
+        val confidence: Float, val heard: Int
+    )
 
     @Synchronized
     fun stats(): Stats {
-        fun top(m: Map<String, Float>) = m.filter { it.key.startsWith("a:") && it.value > 0f }
-            .entries.sortedByDescending { it.value }.take(5).map { it.key.drop(2) to it.value }
-        // Hour block with most positive weight.
-        val block = long.entries.filter { it.key.startsWith("h") && it.value > 0f }
-            .groupBy({ it.key.substringBefore(":").drop(1).toInt() }, { it.value })
-            .maxByOrNull { it.value.sum() }?.key
+        fun top(m: Map<String, Float>, prefix: String) = m.filter { it.key.startsWith(prefix) && it.value > 0f }
+            .entries.sortedByDescending { it.value }.take(5).map { it.key.removePrefix(prefix) to it.value }
+        val dayParts = List(4) { block ->
+            long.entries.filter { it.key.startsWith("h$block:") && it.value > 0f }.fold(0f) { sum, e -> sum + e.value }
+        }
         return Stats(
-            count["#true"] ?: 0, count["#null"] ?: 0, count["#false"] ?: 0, top(long), top(phase),
-            block?.let { "${it * 6}:00 – ${it * 6 + 6}:00" } ?: "—"
+            likes = count["#true"] ?: 0, mids = count["#null"] ?: 0, hates = count["#false"] ?: 0,
+            allTime = top(long, "a:"), phaseNow = top(phase, "a:"),
+            genres = top(long, "g:").filter { it.first.isNotBlank() },
+            // Era keys are the first three digits of the release year.
+            decades = top(long, "e:").filter { it.first.length == 3 }.map { "${it.first}0s" to it.second },
+            avoided = long.filter { it.key.startsWith("a:") && it.value < 0f }
+                .entries.sortedBy { it.value }.take(5).map { it.key.removePrefix("a:") },
+            dayParts = dayParts,
+            bestMinutes = top(long, "d:").firstOrNull()?.first?.toIntOrNull(),
+            confidence = confidence, heard = seen.size
         )
     }
 

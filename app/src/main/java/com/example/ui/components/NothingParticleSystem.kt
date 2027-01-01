@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -20,9 +21,10 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 private const val RIPPLE_MS = 1_800L
+private const val PULSE_MS = 160L
 
 /**
- * A quiet dot ocean. Slow swells all the time; each real drum hit drops one ripple at the centre.
+ * A quiet dot ocean. Slow swells all the time; each real drum hit sends one ripple off the cover's edge.
  * Everything is a function of song position, so seek and pause need no special handling.
  */
 @Composable
@@ -36,16 +38,21 @@ fun NothingParticleMatrixBackdrop(
     artCenterYPx: Float = Float.NaN,
     staticCutoffYPx: Float = Float.MAX_VALUE,
     onFrameRendered: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    artHalfPx: Float = 0f,
+    artCornerPx: Float = 0f,
+    artPulse: MutableFloatState? = null
 ) {
     val alpha by animateFloatAsState(if (visible) 1f else 0f, label = "ocean")
     var songMs by remember { mutableLongStateOf(positionMs) }
     val position by rememberUpdatedState(positionMs)
     val speed by rememberUpdatedState(playbackSpeed)
     val onFrame by rememberUpdatedState(onFrameRendered)
+    val map by rememberUpdatedState(beatMap)
 
     LaunchedEffect(isPlaying, visible) {
         songMs = position
+        artPulse?.floatValue = 0f
         if (!isPlaying || !visible) return@LaunchedEffect
         var anchorPosition = position
         var anchorFrame = -1L
@@ -58,6 +65,12 @@ fun NothingParticleMatrixBackdrop(
                     anchorFrame = now
                 }
                 songMs = anchorPosition + ((now - anchorFrame).coerceAtMost(250L) * speed).toLong()
+                // The cover kicks on the same hit the ripple leaves it.
+                artPulse?.floatValue = map?.let { m ->
+                    val last = m.firstBeatFrom(songMs + 1) - 1
+                    val age = if (last >= 0) songMs - m.beatMs[last] else PULSE_MS
+                    if (age < PULSE_MS) m.strength[last] * (1f - age / PULSE_MS.toFloat()) else 0f
+                } ?: 0f
                 if (++frames % 3 == 0) onFrame?.invoke()
             }
         }
@@ -91,9 +104,13 @@ fun NothingParticleMatrixBackdrop(
                     sin(y / (95f * density) - t * 0.6f + x / (210f * density)) + 2f) / 4f
                 var ripple = 0f
                 if (beatMap != null && fade > 0f) {
-                    val dx = x - centreX
-                    val dy = y - centreY
-                    val distance = sqrt(dx * dx + dy * dy)
+                    // Signed distance from the cover's rounded outline (a circle when corner == half),
+                    // so a ripple is born on its edge, on the beat.
+                    val qx = abs(x - centreX) - (artHalfPx - artCornerPx)
+                    val qy = abs(y - centreY) - (artHalfPx - artCornerPx)
+                    val ox = maxOf(qx, 0f)
+                    val oy = maxOf(qy, 0f)
+                    val distance = sqrt(ox * ox + oy * oy) + minOf(maxOf(qx, qy), 0f) - artCornerPx
                     for (i in first until end) {
                         val age = (now - beatMap.beatMs[i]) / 1000f
                         val off = abs(distance - age * 300f * density)

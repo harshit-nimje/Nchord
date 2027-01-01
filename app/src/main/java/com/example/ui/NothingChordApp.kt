@@ -856,7 +856,7 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
                 hideUnplayableSongs = glyphSettings.hideUnplayableSongs,
                 glyphReactive = glyphSettings.glyphReactiveLeds,
                 playerThemeMode = glyphSettings.playerTheme,
-                karaokeSingEnabled = glyphSettings.karaokeSingEnabled,
+                karaokeSingEnabled = false,
                 endlessFlowEnabled = glyphSettings.endlessFlowEnabled,
                 onStartEndlessFlow = { viewModel.startEndlessFlowStation() },
                 onCollapse = {
