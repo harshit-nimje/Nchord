@@ -303,6 +303,13 @@ class NothingChordViewModel(
     private var retryJob: Job? = null
     private var extendJob: Job? = null
     private val shufflePlayed = ArrayDeque<String>()
+    private val playHistory = ArrayDeque<TrackItem>()
+
+    private fun NothingUiState.playQueue() =
+        com.example.domain.PlayQueue(queue, currentQueueIndex, userQueuedCount) { t: TrackItem -> t.id }
+
+    private fun NothingUiState.withQueue(q: com.example.domain.PlayQueue<TrackItem>) =
+        copy(queue = q.tracks, currentQueueIndex = q.index, userQueuedCount = q.queued)
     private var moodFetchJob: Job? = null
     private var feedbackJob: Job? = null
     private var sleepTimerJob: Job? = null
@@ -1169,9 +1176,7 @@ class NothingChordViewModel(
             playTrackFromContext(track, listOf(track), silentFeedback = false)
             return
         }
-        _uiState.update { state ->
-            state.copy(queue = state.queue + track)
-        }
+        _uiState.update { it.withQueue(it.playQueue().addToQueue(track)) }
         emitFeedback("Added to Queue • ${track.title}")
         viewModelScope.launch { repository.prewarmTrackStream(track) }
     }
@@ -1183,9 +1188,7 @@ class NothingChordViewModel(
             playTrackFromContext(track, listOf(track), silentFeedback = false)
             return
         }
-        val insertIdx = (state.currentQueueIndex + 1).coerceIn(0, state.queue.size)
-        val updated = state.queue.toMutableList().apply { add(insertIdx, track) }
-        _uiState.update { it.copy(queue = updated) }
+        _uiState.update { it.withQueue(it.playQueue().playNext(track)) }
         emitFeedback("Playing Next • ${track.title}")
         viewModelScope.launch { repository.prewarmTrackStream(track) }
     }
@@ -1546,10 +1549,11 @@ class NothingChordViewModel(
         _uiState.update {
             it.copy(
                 queue = if (current != null) listOf(current) else emptyList(),
-                currentQueueIndex = if (current != null) 0 else -1
+                currentQueueIndex = if (current != null) 0 else -1,
+                userQueuedCount = 0
             )
         }
-        emitFeedback("Up Next cleared")
+        emitFeedback("Queue cleared")
     }
 
     fun setSleepTimer(minutes: Int?) {
@@ -1983,7 +1987,8 @@ class NothingChordViewModel(
         track: TrackItem,
         contextQueue: List<TrackItem> = listOf(track),
         silentFeedback: Boolean = false,
-        startIndex: Int? = null
+        startIndex: Int? = null,
+        preparedQueue: com.example.domain.PlayQueue<TrackItem>? = null
     ) {
         triggerConfirmHaptic()
         playTrackJob?.cancel()
@@ -1991,7 +1996,7 @@ class NothingChordViewModel(
         val newIds = contextQueue.map { it.id }
         val oldIds = _uiState.value.queue.map { it.id }
         // Appending to the queue keeps shuffle history; a different queue resets it.
-        if (newIds.take(oldIds.size) != oldIds) shufflePlayed.clear()
+        if (preparedQueue == null && newIds.take(oldIds.size) != oldIds) shufflePlayed.clear()
         lyricsResyncJob?.cancel()
         streamRetryAttempt = 0
         lastLyricsTrackId = track.id
@@ -2020,10 +2025,10 @@ class NothingChordViewModel(
             emitFeedback("Playing • ${track.title}")
         }
 
+        val order = preparedQueue ?: _uiState.value.playQueue().jumpTo(effectiveQueue, idx)
         _uiState.update {
-            it.copy(
-                queue = effectiveQueue,
-                currentQueueIndex = idx,
+            it.withQueue(order).copy(
+                previousTrack = playHistory.lastOrNull { t -> t.id != track.id },
                 lyrics = emptyList(),
                 isLyricsLoading = true,
                 lyricsOffsetMs = 0L
@@ -2064,12 +2069,13 @@ class NothingChordViewModel(
                 repository.markTrackUnplayable(track.id)
                 emitFeedback("Unavailable • ${track.title}")
                 lyricsJob.cancel()
-                val nextPlayable = (idx + 1 until effectiveQueue.size).firstOrNull { i ->
-                    val id = effectiveQueue[i].id
+                val rest = _uiState.value.queue
+                val nextPlayable = (order.index + 1 until rest.size).firstOrNull { i ->
+                    val id = rest[i].id
                     id !in unplayableTrackIds.value || id in downloadedTrackIds.value
                 }
                 if (nextPlayable != null) {
-                    playTrackFromContext(effectiveQueue[nextPlayable], effectiveQueue, true, nextPlayable)
+                    playTrackFromContext(rest[nextPlayable], rest, true, nextPlayable)
                 }
                 return@launch
             }
@@ -2098,6 +2104,10 @@ class NothingChordViewModel(
                 bitPerfectUsb = currentSettings.bitPerfectUsbDac,
                 allowRetryCallback = true
             )
+            if (playHistory.lastOrNull()?.id != track.id) {
+                playHistory.addLast(track)
+                if (playHistory.size > 200) playHistory.removeFirst()
+            }
 
             // Record recent playlist/collection tile when playing inside a collection page
             _uiState.value.activeCollectionPage?.let { activePage ->
@@ -2161,13 +2171,13 @@ class NothingChordViewModel(
 
             // On the last track, extend the queue now so there is no gap at the end.
             val settings = glyphSettings.value
-            if (idx == effectiveQueue.lastIndex && _uiState.value.repeatMode == RepeatModeState.OFF &&
+            if (order.index == order.tracks.lastIndex && _uiState.value.repeatMode == RepeatModeState.OFF &&
                 (settings.automixEnabled || settings.endlessFlowEnabled || _uiState.value.flowShuffle)
             ) {
                 triggerAutomixExtension(track, playWhenFound = false)
             }
 
-            effectiveQueue.getOrNull(idx + 1)?.let { nextTrack ->
+            _uiState.value.let { s -> s.queue.getOrNull(s.currentQueueIndex + 1) }?.let { nextTrack ->
                 launch { repository.prewarmTrackStream(nextTrack) }
             }
 
@@ -2276,7 +2286,13 @@ class NothingChordViewModel(
             return (item.isPlayable && item.id !in unplayable) || item.id in downloaded || item.isDownloaded
         }
 
-        val nextIdx = if (state.shuffleEnabled && q.size > 1) {
+        // Queued songs beat shuffle.
+        val queuedIdx = (state.currentQueueIndex + 1..state.currentQueueIndex + state.userQueuedCount)
+            .firstOrNull { it in q.indices && isPlayableCandidate(it) }
+        val nextIdx = if (queuedIdx != null) {
+            if (state.shuffleEnabled) q.getOrNull(state.currentQueueIndex)?.let { shufflePlayed.addLast(it.id) }
+            queuedIdx
+        } else if (state.shuffleEnabled && q.size > 1) {
             q.getOrNull(state.currentQueueIndex)?.let { shufflePlayed.addLast(it.id) }
             val others = q.indices.filter { it != state.currentQueueIndex && isPlayableCandidate(it) }
             var pool = others.filter { q[it].id !in shufflePlayed }
@@ -2316,13 +2332,15 @@ class NothingChordViewModel(
             return
         }
         val state = _uiState.value
-        val q = state.queue
-        if (q.isEmpty()) return
-        val fromHistory = if (state.shuffleEnabled) {
-            shufflePlayed.removeLastOrNull()?.let { id -> q.indexOfFirst { it.id == id } }?.takeIf { it >= 0 }
-        } else null
-        val prevIdx = fromHistory ?: (state.currentQueueIndex - 1).coerceAtLeast(0)
-        playTrackFromContext(q[prevIdx], q, true, prevIdx)
+        val current = state.queue.getOrNull(state.currentQueueIndex) ?: return
+        while (playHistory.lastOrNull()?.id == current.id) playHistory.removeLast()
+        val previous = playHistory.lastOrNull()
+        if (previous == null) {
+            audioEngine.seekTo(0L)
+            return
+        }
+        val order = state.playQueue().backTo(previous)
+        playTrackFromContext(previous, order.tracks, true, order.index, preparedQueue = order)
     }
 
     private fun handleTrackCompleted() {
@@ -2413,7 +2431,7 @@ class NothingChordViewModel(
             ).take(10)
             if (!_uiState.value.flowShuffle || picks.isEmpty()) return@launch
             _uiState.update { st ->
-                val at = (st.currentQueueIndex + 1).coerceIn(0, st.queue.size)
+                val at = (st.currentQueueIndex + 1 + st.userQueuedCount).coerceIn(0, st.queue.size)
                 st.copy(queue = st.queue.toMutableList().apply { addAll(at, picks) })
             }
             emitFeedback("Flow • ${picks.size} songs up next")

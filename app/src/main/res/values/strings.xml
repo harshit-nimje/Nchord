@@ -62,7 +62,7 @@
     <!-- Player -->
     <string name="player_tab_disc">Artwork</string>
     <string name="player_tab_lyrics">Lyrics</string>
-    <string name="player_tab_queue">Up Next</string>
+    <string name="player_tab_queue">Queue</string>
     <string name="player_lyrics_loading">Syncing live lyrics…</string>
     <string name="player_lyrics_empty">Instrumental or unsynced track.</string>
 

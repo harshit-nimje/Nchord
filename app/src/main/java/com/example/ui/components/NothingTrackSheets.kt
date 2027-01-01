@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import androidx.compose.material.icons.filled.GraphicEq
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -107,7 +110,9 @@ fun NothingTrackOptionsSheet(
     onMoveTrackUp: (() -> Unit)? = null,
     onMoveTrackDown: (() -> Unit)? = null,
     onRemoveFromPlaylist: (() -> Unit)? = null,
-    onEditPlaylistDetails: (() -> Unit)? = null
+    onEditPlaylistDetails: (() -> Unit)? = null,
+    qualityLabel: String? = null,
+    onToggleAudioStats: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -122,6 +127,7 @@ fun NothingTrackOptionsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(start = 22.dp, end = 22.dp, bottom = 28.dp)
         ) {
             // Song Summary Header
@@ -245,6 +251,19 @@ fun NothingTrackOptionsSheet(
             Spacer(modifier = Modifier.height(16.dp))
             HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
             Spacer(modifier = Modifier.height(6.dp))
+
+            if (qualityLabel != null) {
+                SheetOptionRow(
+                    icon = Icons.Filled.GraphicEq,
+                    title = qualityLabel,
+                    subtitle = "Show or hide stream stats & playback speed",
+                    onClick = {
+                        onDismiss()
+                        onToggleAudioStats()
+                    },
+                    tag = "player_quality_badge_pill"
+                )
+            }
 
             if (onDownloadOffline != null || onRemoveOffline != null) {
                 SheetOptionRow(

@@ -340,13 +340,12 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
         }
     }
 
+    var showAudioStatsHud by remember { mutableStateOf(false) }
     val currentTrackId by remember { derivedStateOf { bannerAudioState.currentTrack?.id } }
     val isPlaying by remember { derivedStateOf { bannerAudioState.isPlaying } }
     val hasActiveTrack by remember { derivedStateOf { bannerAudioState.currentTrack != null } }
 
-    val previousQueueTrack = remember(uiState.queue, uiState.currentQueueIndex) {
-        if (uiState.currentQueueIndex > 0) uiState.queue.getOrNull(uiState.currentQueueIndex - 1) else null
-    }
+    val previousQueueTrack = uiState.previousTrack
     val nextQueueTrack = remember(uiState.queue, uiState.currentQueueIndex) {
         if (uiState.currentQueueIndex >= 0) uiState.queue.getOrNull(uiState.currentQueueIndex + 1) else null
     }
@@ -398,8 +397,18 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
             activeCol.tracks.size
         } else 0
 
+        val isNowPlayingMenu = uiState.isFullPlayerOpen && menuTrack.id == currentTrackId
         NothingTrackOptionsSheet(
             track = menuTrack,
+            qualityLabel = if (isNowPlayingMenu) {
+                val tel = bannerAudioState.streamTelemetry
+                if (tel.bitrateKbps > 0 && !tel.codecLabel.startsWith("Resolving")) {
+                    "${tel.codecLabel} • ${tel.bitrateKbps}k"
+                } else {
+                    "Resolving…"
+                }
+            } else null,
+            onToggleAudioStats = { showAudioStatsHud = !showAudioStatsHud },
             isSaved = menuTrack.id in savedIds,
             isDownloaded = menuTrack.id in downloadedTrackIds || menuTrack.isDownloaded,
             isDownloading = downloadProgress.containsKey(menuTrack.id),
@@ -837,6 +846,7 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
             FullScreenNothingPlayer(
                 uiState = uiState,
                 audioState = bannerAudioState,
+                showAudioStatsHud = showAudioStatsHud,
                 liveAudioStateFlow = viewModel.audioState,
                 isSaved = activeTrack != null && activeTrack.id in savedIds,
                 savedIds = savedIds,
@@ -1069,9 +1079,7 @@ private fun ExpandedMainStage(
                     enter = fadeIn(tween(220, easing = com.example.ui.theme.SoftEase)) + slideInVertically(spring(stiffness = Spring.StiffnessMediumLow)) { it / 2 },
                     exit = fadeOut(tween(160, easing = com.example.ui.theme.SoftEase)) + slideOutVertically { it / 2 }
                 ) {
-                    val expPrevTrack = if (uiState.currentQueueIndex > 0) {
-                        uiState.queue.getOrNull(uiState.currentQueueIndex - 1)
-                    } else null
+                    val expPrevTrack = uiState.previousTrack
                     val expNextTrack = if (uiState.currentQueueIndex >= 0) {
                         uiState.queue.getOrNull(uiState.currentQueueIndex + 1)
                     } else null

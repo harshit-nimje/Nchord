@@ -1064,7 +1064,7 @@ fun NothingDotScrubber(
             if (dotX > targetPillRight + clearancePx) {
                 drawCircle(
                     color = dotColor,
-                    radius = dotRadiusPx * (0.9f + 0.3f * kotlin.math.sin(dotX / 26.dp.toPx() - targetPillRight / 7.dp.toPx())),
+                    radius = dotRadiusPx,
                     center = Offset(dotX, centerY)
                 )
             }
