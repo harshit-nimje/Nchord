@@ -229,7 +229,8 @@ interface SpotifyWebApi {
     @PUT("v1/me/player/play")
     suspend fun playUris(
         @Header("Authorization") bearer: String,
-        @retrofit2.http.Body body: Map<String, @JvmSuppressWildcards List<String>>
+        @retrofit2.http.Body body: Map<String, @JvmSuppressWildcards List<String>>,
+        @Query("device_id") deviceId: String? = null
     ): Response<Unit>
 
     @PUT("v1/me/player/seek")

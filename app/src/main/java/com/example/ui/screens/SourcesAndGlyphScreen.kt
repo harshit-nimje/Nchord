@@ -1172,7 +1172,7 @@ private fun ConnectedSpotifySection(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Spotify ${profile.productTier} • Two-way Likes & Playlists active",
+                        text = "Spotify ${profile.productTier} • Two-way Likes & Playlists active".replace("  ", " "),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

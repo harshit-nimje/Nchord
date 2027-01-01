@@ -80,6 +80,7 @@ import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -624,6 +625,22 @@ fun FullScreenNothingPlayer(
     var extractedAccent by remember { mutableStateOf(Color(0xFFD71921)) }
     var extractedSecondary by remember { mutableStateOf(Color(0xFFF5F5F7)) }
     var artCenterRelativeYPx by remember { mutableFloatStateOf(Float.NaN) }
+    var artHalfPx by remember { mutableFloatStateOf(0f) }
+    val artPulse = remember { mutableFloatStateOf(0f) }
+    // The ripples leave from the cover, so measure the cover itself.
+    val artModifier = Modifier
+        .onGloballyPositioned { coords ->
+            artHalfPx = minOf(coords.size.width, coords.size.height) / 2f
+            artCenterRelativeYPx = coords.positionInRoot().y - backdropRootY + coords.size.height / 2f
+        }
+        .graphicsLayer {
+            val s = 1f + 0.015f * artPulse.floatValue
+            scaleX = s
+            scaleY = s
+        }
+    val artCornerPx = if (playerThemeMode == PlayerThemeMode.AURA_GLOW) {
+        minOf(with(density) { 26.dp.toPx() }, artHalfPx)
+    } else artHalfPx
     LaunchedEffect(track.artworkUrl) {
         if (track.artworkUrl.isBlank()) {
             extractedAccent = Color(0xFFD71921)
@@ -787,6 +804,9 @@ fun FullScreenNothingPlayer(
                     accentColor = smoothAccent,
                     secondaryColor = smoothSecondary,
                     artCenterYPx = artCenterRelativeYPx,
+                    artHalfPx = artHalfPx,
+                    artCornerPx = artCornerPx,
+                    artPulse = artPulse,
                     staticCutoffYPx = songTitleTopRelativeYPx,
                     onFrameRendered = playerBackdropRig::notifyBackdropMutated
                 )
@@ -888,11 +908,7 @@ fun FullScreenNothingPlayer(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f)
-                            .padding(vertical = 8.dp)
-                            .onGloballyPositioned { coords ->
-                                artCenterRelativeYPx =
-                                    coords.positionInRoot().y - backdropRootY + coords.size.height / 2f
-                            },
+                            .padding(vertical = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         HorizontalPager(
@@ -987,6 +1003,7 @@ fun FullScreenNothingPlayer(
                                                 isPlaying = audioState.isPlaying,
                                                 accentColor = smoothAccent,
                                                 karaokeSingEnabled = karaokeSingEnabled,
+                                                artModifier = artModifier,
                                                 modifier = Modifier.then(onVerticalPullGesture)
                                             )
                                         }
@@ -1006,6 +1023,7 @@ fun FullScreenNothingPlayer(
                                                         .fillMaxSize(0.86f)
                                                         .sizeIn(maxWidth = 306.dp, maxHeight = 306.dp)
                                                         .aspectRatio(1f)
+                                                        .then(artModifier)
                                                 )
                                             }
                                         }
@@ -1458,6 +1476,9 @@ private fun LivePlayerBackdropStage(
     accentColor: Color,
     secondaryColor: Color,
     artCenterYPx: Float,
+    artHalfPx: Float,
+    artCornerPx: Float,
+    artPulse: MutableFloatState,
     staticCutoffYPx: Float,
     onFrameRendered: () -> Unit
 ) {
@@ -1482,6 +1503,9 @@ private fun LivePlayerBackdropStage(
         playbackSpeed = activeAudio.playbackSpeed,
         accentColor = accentColor,
         artCenterYPx = artCenterYPx,
+        artHalfPx = artHalfPx,
+        artCornerPx = artCornerPx,
+        artPulse = artPulse,
         staticCutoffYPx = staticCutoffYPx,
         onFrameRendered = onFrameRendered,
         modifier = Modifier.fillMaxSize()
@@ -2046,7 +2070,8 @@ private fun AuraGlowArtworkStage(
     isPlaying: Boolean,
     accentColor: Color,
     karaokeSingEnabled: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    artModifier: Modifier = Modifier
 ) {
     Box(
         modifier = modifier.fillMaxSize(),
@@ -2116,6 +2141,7 @@ private fun AuraGlowArtworkStage(
                     .fillMaxSize(0.84f)
                     .sizeIn(maxWidth = 310.dp, maxHeight = 310.dp)
                     .aspectRatio(1f)
+                    .then(artModifier)
                     .clip(RoundedCornerShape(26.dp))
                     .testTag("aura_glow_artwork_card")
             ) {
