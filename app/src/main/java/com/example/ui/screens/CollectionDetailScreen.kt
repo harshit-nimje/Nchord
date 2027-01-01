@@ -97,7 +97,8 @@ fun CollectionDetailScreen(
     onRemovePlaylistTrack: (playlistId: String, trackId: String) -> Unit,
     onRemoveCollectionFromHome: ((CollectionPageState) -> Unit)? = null,
     onDeleteCollectionPermanently: ((CollectionPageState) -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    likedTracks: List<TrackItem> = emptyList()
 ) {
     BackHandler(onBack = onBack)
 
@@ -528,13 +529,12 @@ fun CollectionDetailScreen(
                                 )
                                 .testTag("collection_download_all_button")
                         ) {
-                            if (anyDownloading) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            } else {
+                            val ring = if (anyDownloading) {
+                                displayedTracks.sumOf {
+                                    (if (it.id in downloadedTrackIds) 1f else downloadProgress[it.id] ?: 0f).toDouble()
+                                }.toFloat() / displayedTracks.size
+                            } else null
+                            com.example.ui.components.DownloadRing(ring, 32.dp) {
                                 Icon(
                                     imageVector = if (allDownloaded) Icons.Filled.DownloadDone else Icons.Filled.Download,
                                     contentDescription = if (allDownloaded) "Downloaded in app" else "Download collection offline",
@@ -552,6 +552,30 @@ fun CollectionDetailScreen(
 
                 Spacer(modifier = Modifier.height(8.dp))
             }
+        }
+
+        if (isArtist) {
+            val name = page.title.lowercase()
+            val liked = likedTracks.filter { name in com.example.domain.artistNames(it.artist) }
+            if (liked.isNotEmpty()) {
+                item(key = "artist_liked_header") { ArtistHeader("Liked by you • ${liked.size}") }
+                itemsIndexed(liked, key = { _, t -> "liked_${t.id}" }) { _, t ->
+                    NothingTrackRow(
+                        track = t,
+                        isCurrentTrack = t.id == currentTrackId,
+                        isPlaying = isPlaying && t.id == currentTrackId,
+                        isSaved = true,
+                        isDownloaded = t.id in downloadedTrackIds,
+                        downloadProgress = downloadProgress[t.id],
+                        onPlayClick = { onPlayTrack(t, liked) },
+                        onToggleSave = { onToggleSave(t) },
+                        onLongClick = { onLongClickTrack(t, null) },
+                        onSwipeAddToQueue = { onSwipeAddToQueue(t) },
+                        modifier = Modifier.padding(horizontal = 10.dp)
+                    )
+                }
+            }
+            if (page.tracks.isNotEmpty()) item(key = "artist_hits_header") { ArtistHeader("Greatest hits") }
         }
 
         if (page.isLoading && page.tracks.isEmpty()) {
@@ -671,6 +695,22 @@ fun CollectionDetailScreen(
             }
         }
 
+        if (page.about.isNotBlank()) {
+            item(key = "artist_about") {
+                ArtistHeader("About")
+                Text(
+                    text = page.about,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier
+                        .padding(horizontal = 16.dp)
+                        .clip(RoundedCornerShape(20.dp))
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(16.dp)
+                )
+            }
+        }
+
         if (page.relatedPlaylists.isNotEmpty()) {
             item(key = "related_playlists_section") {
                 Spacer(modifier = Modifier.height(16.dp))
@@ -723,4 +763,14 @@ fun CollectionDetailScreen(
             }
         }
     }
+}
+
+@Composable
+private fun ArtistHeader(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.headlineSmall,
+        color = MaterialTheme.colorScheme.onBackground,
+        modifier = Modifier.padding(horizontal = 22.dp, vertical = 10.dp)
+    )
 }

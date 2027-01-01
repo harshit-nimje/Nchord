@@ -10,20 +10,6 @@ import kotlin.math.pow
  */
 @UnstableApi
 object AudioDsp {
-    val equalizer = EqualizerProcessor()
-    val spatial = SpatialAudioProcessor()
-    val loudness = LoudnessAudioProcessor()
-
-    @Volatile private var eqEnabled: Boolean = false
-    @Volatile private var bands: List<Float> = List(EqLayout.MANUAL_COUNT) { 0f }
-    @Volatile private var balance: Float = 0f
-    @Volatile private var spatialEnabled: Boolean = false
-    @Volatile private var loudnessEnabled: Boolean = false
-
-    init {
-        loudness.loudness.gainFor = { id -> if (loudnessEnabled) LoudnessMeter.gainFor(id) else 1f }
-    }
-
     /** [bandsDb] is one gain per band, in [EqLayout.MANUAL_BANDS_HZ] order. */
     fun applyEq(enabled: Boolean, bandsDb: List<Float>, balance: Float = 0f) {
         eqEnabled = enabled
@@ -48,6 +34,38 @@ object AudioDsp {
             field = value
             loudness.loudness.track(if (loudnessEnabled) value else null, null)
         }
+
+    class Chain {
+        val equalizer = EqualizerProcessor()
+        val spatial = SpatialAudioProcessor()
+        val loudness = LoudnessAudioProcessor()
+    }
+
+    private var chain: Chain = Chain().also { configure(it) }
+    val equalizer get() = chain.equalizer
+    val spatial get() = chain.spatial
+    val loudness get() = chain.loudness
+
+    /** Processors are stateful, so two live players can never share them. */
+    fun newChain(): Chain = Chain().also { configure(it) }
+
+    fun adopt(next: Chain) {
+        chain = next
+        configure(next)
+    }
+
+    private fun configure(c: Chain) {
+        c.equalizer.setTuning(eqEnabled, manualCurve(bands), balance)
+        c.spatial.enabled = spatialEnabled
+        c.loudness.loudness.gainFor = { id -> if (loudnessEnabled) LoudnessMeter.gainFor(id) else 1f }
+        c.loudness.loudness.track(if (loudnessEnabled) currentTrackId else null, null)
+    }
+
+    @Volatile private var eqEnabled: Boolean = false
+    @Volatile private var bands: List<Float> = List(EqLayout.MANUAL_COUNT) { 0f }
+    @Volatile private var balance: Float = 0f
+    @Volatile private var spatialEnabled: Boolean = false
+    @Volatile private var loudnessEnabled: Boolean = false
 
     val eqEnabledNow: Boolean get() = eqEnabled
     val spatialEnabledNow: Boolean get() = spatialEnabled

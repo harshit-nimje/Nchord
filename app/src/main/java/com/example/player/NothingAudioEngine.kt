@@ -447,7 +447,59 @@ class NothingAudioEngine(private val context: Context) {
                 .build()
             exo.setWakeMode(C.WAKE_MODE_LOCAL)
 
-            exo.addListener(object : Player.Listener {
+            val listenerFor = { p: ExoPlayer ->
+                playerListener(p, myToken, track, resolved, resolvedUrl, telemetry, qualityTier, bitPerfectUsb, allowRetryCallback)
+            }
+            exo.addListener(listenerFor(exo))
+            exo.setMediaSource(buildMediaSource(context, resolvedUrl, resolved.requestHeaders))
+            player = exo
+            exo.prepare()
+
+            // 15s watchdog prevents silent socket hangs during prepare()
+            prepareWatchdogJob = engineScope.launch {
+                delay(15_000L)
+                if (myToken == activeSessionToken && _state.value.isBuffering && !_state.value.isPlaying) {
+                    Log.w("NothingAudioEngine", "prepare watchdog timeout — cascading to alternate engine")
+                    releasePlayerOnly()
+                    if (allowRetryCallback && onStreamError != null) {
+                        onStreamError?.invoke(track)
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("NothingAudioEngine", "Failed starting ExoPlayer", e)
+            val isAlreadyLoopback = resolvedUrl.startsWith("http://127.0.0.1:", ignoreCase = true)
+            if (!isAlreadyLoopback && resolvedUrl.startsWith("http", ignoreCase = true)) {
+                tryLoopbackProxyPlaybackFallback(
+                    myToken = myToken,
+                    track = track,
+                    resolved = resolved,
+                    qualityTier = qualityTier,
+                    bitPerfectUsb = bitPerfectUsb
+                )
+            } else if (allowRetryCallback && onStreamError != null) {
+                onStreamError?.invoke(track)
+            } else {
+                _state.value = _state.value.copy(
+                    isPlaying = false,
+                    isBuffering = false,
+                    errorMessage = e.localizedMessage ?: "Audio engine error"
+                )
+            }
+        }
+    }
+
+    private fun playerListener(
+        exo: ExoPlayer,
+        myToken: Long,
+        track: TrackItem,
+        resolved: ResolvedStreamResult,
+        resolvedUrl: String,
+        telemetry: StreamQualityTelemetry,
+        qualityTier: AudioQualityTier,
+        bitPerfectUsb: Boolean,
+        allowRetryCallback: Boolean
+    ): Player.Listener = object : Player.Listener {
                 override fun onPlaybackStateChanged(playbackState: Int) {
                     if (myToken != activeSessionToken) return
                     when (playbackState) {
@@ -580,42 +632,102 @@ class NothingAudioEngine(private val context: Context) {
                         )
                     }
                 }
-            })
-
-            exo.setMediaSource(buildMediaSource(context, resolvedUrl, resolved.requestHeaders))
-            player = exo
-            exo.prepare()
-
-            // 15s watchdog prevents silent socket hangs during prepare()
-            prepareWatchdogJob = engineScope.launch {
-                delay(15_000L)
-                if (myToken == activeSessionToken && _state.value.isBuffering && !_state.value.isPlaying) {
-                    Log.w("NothingAudioEngine", "prepare watchdog timeout — cascading to alternate engine")
-                    releasePlayerOnly()
-                    if (allowRetryCallback && onStreamError != null) {
-                        onStreamError?.invoke(track)
-                    }
-                }
             }
-        } catch (e: Exception) {
-            Log.e("NothingAudioEngine", "Failed starting ExoPlayer", e)
-            val isAlreadyLoopback = resolvedUrl.startsWith("http://127.0.0.1:", ignoreCase = true)
-            if (!isAlreadyLoopback && resolvedUrl.startsWith("http", ignoreCase = true)) {
-                tryLoopbackProxyPlaybackFallback(
-                    myToken = myToken,
-                    track = track,
-                    resolved = resolved,
-                    qualityTier = qualityTier,
-                    bitPerfectUsb = bitPerfectUsb
+
+    private var upgradeJob: Job? = null
+
+    /** Gives up on a pending track without skipping it. */
+    fun fail(message: String) {
+        releasePlayerOnly()
+        dropLocks()
+        _state.value = _state.value.copy(isPlaying = false, isBuffering = false, errorMessage = message)
+    }
+
+    /** Buffers [resolved] on a silent second player ahead of the playhead, then crossfades to it. */
+    fun upgradeStream(trackId: String, resolved: ResolvedStreamResult, qualityTier: AudioQualityTier, bitPerfectUsb: Boolean) {
+        val url = resolved.url ?: return
+        val old = player ?: return
+        val track = _state.value.currentTrack?.takeIf { it.id == trackId } ?: return
+        if (!isPrepared || old.duration - old.currentPosition < 25_000L) return
+        val token = activeSessionToken
+        upgradeJob?.cancel()
+        upgradeJob = engineScope.launch {
+            val chain = AudioDsp.newChain()
+            val next = ExoPlayer.Builder(context.applicationContext)
+                .setRenderersFactory(
+                    AudioDspRenderersFactory(context.applicationContext, chain.equalizer, chain.spatial, chain.loudness)
                 )
-            } else if (allowRetryCallback && onStreamError != null) {
-                onStreamError?.invoke(track)
-            } else {
+                .setAudioAttributes(media3AudioAttributes, false)
+                .setHandleAudioBecomingNoisy(false)
+                .build()
+            var adopted = false
+            try {
+                next.setWakeMode(C.WAKE_MODE_LOCAL)
+                next.volume = 0f
+                var target = old.currentPosition + 4_000L
+                next.setMediaSource(buildMediaSource(context, url, resolved.requestHeaders))
+                next.seekTo(target)
+                next.prepare()
+                for (attempt in 0..1) {
+                    var waited = 0
+                    while (next.playbackState != Player.STATE_READY) {
+                        if (next.playerError != null || waited > 12_000) return@launch
+                        delay(50L)
+                        waited += 50
+                    }
+                    if (old.currentPosition < target) break
+                    if (attempt == 1) return@launch
+                    target = old.currentPosition + 8_000L
+                    next.seekTo(target)
+                }
+                // A different cut of the song would jump audibly.
+                if (abs(next.duration - old.duration) > 2_500L) return@launch
+                while (old.isPlaying && old.currentPosition < target - 60L) {
+                    if (old.currentPosition < target - 10_000L) return@launch // user seeked back
+                    delay(10L)
+                }
+                if (token != activeSessionToken) return@launch
+                val playing = old.isPlaying
+                if (!playing || abs(old.currentPosition - target) > 500L) next.seekTo(old.currentPosition)
+                next.setPlaybackSpeed(desiredSpeed)
+                val volume = old.volume
+                progressJob?.cancel()
+                if (playing) {
+                    next.play()
+                    for (step in 1..8) {
+                        next.volume = volume * step / 8f
+                        old.volume = volume * (8 - step) / 8f
+                        delay(20L)
+                    }
+                    if (!old.playWhenReady) next.pause()
+                } else {
+                    next.volume = volume
+                }
+                val telemetry = _state.value.streamTelemetry.copy(
+                    codecLabel = resolved.codecLabel,
+                    containerLabel = resolved.containerLabel,
+                    bitrateKbps = resolved.bitrateKbps,
+                    sampleRateHz = resolved.sampleRateHz,
+                    bitDepth = resolved.bitDepth
+                )
+                next.addListener(
+                    playerListener(next, token, track, resolved, url, telemetry, qualityTier, bitPerfectUsb, true)
+                )
+                player = next
+                adopted = true
+                AudioDsp.adopt(chain)
+                old.release()
                 _state.value = _state.value.copy(
-                    isPlaying = false,
-                    isBuffering = false,
-                    errorMessage = e.localizedMessage ?: "Audio engine error"
+                    currentTrack = track.copy(
+                        audioStreamUrl = url,
+                        streamQualityBadge = "${resolved.codecLabel} • ${resolved.bitrateKbps}k"
+                    ),
+                    streamTelemetry = telemetry,
+                    audioSessionId = next.audioSessionId
                 )
+                startProgressTelemetry()
+            } finally {
+                if (!adopted) next.release()
             }
         }
     }
@@ -1015,6 +1127,7 @@ class NothingAudioEngine(private val context: Context) {
     }
 
     private fun releasePlayerOnly() {
+        upgradeJob?.cancel()
         isPrepared = false
         prepareWatchdogJob?.cancel()
         progressJob?.cancel()

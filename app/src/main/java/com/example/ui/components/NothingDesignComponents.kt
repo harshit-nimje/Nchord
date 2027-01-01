@@ -1444,18 +1444,14 @@ fun NothingTrackRow(
                                 .testTag("unplayable_badge_${track.id}")
                         )
                     } else if (downloadProgress != null) {
-                        Icon(
-                            imageVector = Icons.Filled.Downloading,
-                            contentDescription = "Downloading",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = "${(downloadProgress * 100).toInt()}%",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1
-                        )
+                        DownloadRing(downloadProgress, 18.dp) {
+                            Icon(
+                                imageVector = Icons.Filled.Download,
+                                contentDescription = "Downloading",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(11.dp)
+                            )
+                        }
                     } else if (isDownloaded) {
                         Icon(
                             imageVector = Icons.Filled.DownloadDone,
@@ -1587,3 +1583,20 @@ fun formatTimeCode(ms: Long): String {
     return "$min:${if (sec < 10) "0$sec" else "$sec"}"
 }
 
+
+/** Download progress drawn as a ring around the download icon. */
+@Composable
+fun DownloadRing(progress: Float?, size: androidx.compose.ui.unit.Dp, icon: @Composable () -> Unit) {
+    Box(modifier = Modifier.size(size), contentAlignment = Alignment.Center) {
+        icon()
+        if (progress != null) {
+            androidx.compose.material3.CircularProgressIndicator(
+                progress = { progress },
+                modifier = Modifier.matchParentSize(),
+                strokeWidth = 2.dp,
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+            )
+        }
+    }
+}

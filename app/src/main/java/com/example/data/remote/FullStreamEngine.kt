@@ -1,5 +1,7 @@
 package com.example.data.remote
 
+import kotlinx.coroutines.selects.select
+import kotlinx.coroutines.Deferred
 import com.example.domain.foldText
 import android.annotation.SuppressLint
 import android.util.Base64
@@ -585,8 +587,10 @@ object FullStreamEngine {
                 searchPlaylists("$cleanArtist Essentials", limit = 6)
             }
 
+            val aboutJob = async { fetchArtistAbout(cleanArtist) }
             artistMetaJob.await()
-            val topTracks = tracksJob.await()
+            val found = tracksJob.await()
+            val topTracks = found.filter { it.artist.contains(cleanArtist, ignoreCase = true) }.ifEmpty { found }
             val artistPlaylists = playlistsJob.await()
             if (portraitUrl.isBlank()) {
                 portraitUrl = topTracks.firstOrNull()?.artworkUrl.orEmpty()
@@ -602,7 +606,8 @@ object FullStreamEngine {
                 tracks = topTracks,
                 relatedPlaylists = artistPlaylists,
                 isLoading = false,
-                artistNameForNav = cleanArtist
+                artistNameForNav = cleanArtist,
+                about = aboutJob.await()
             )
         }
     }
@@ -814,6 +819,61 @@ object FullStreamEngine {
     // Blocking HTTP calls ignore cancellation, so they run here and nobody has to wait for the losers.
     private val resolveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /** First job to give a URL, with the job that gave it; null once all have failed. */
+    private suspend fun firstPlayable(
+        vararg jobs: Deferred<ResolvedStreamResult?>
+    ): Pair<ResolvedStreamResult, Deferred<ResolvedStreamResult?>>? {
+        val pending = jobs.toMutableList()
+        while (pending.isNotEmpty()) {
+            val (job, result) = select<Pair<Deferred<ResolvedStreamResult?>, ResolvedStreamResult?>> { pending.forEach { d -> d.onAwait { d to it } } }
+            if (result != null && !result.url.isNullOrBlank()) return result to job
+            pending.remove(job)
+        }
+        return null
+    }
+
+    /** User's own add-on link and the built-in FLAC source, raced. */
+    suspend fun findLossless(track: TrackItem): ResolvedStreamResult? {
+        val addon = resolveScope.async {
+            PlaybackSources.lossless("${primaryArtistOf(track.artist)} ${stripEditionNoise(track.title)}", track.durationMs)
+        }
+        val builtIn = resolveScope.async {
+            runCatching {
+                probeDabStudioCatalogStream(track.title, track.artist, track.album, track.durationMs)
+            }.getOrNull()
+        }
+        return withTimeoutOrNull(9_000L) { firstPlayable(addon, builtIn)?.first }
+    }
+
+    fun cacheStream(trackId: String, tier: AudioQualityTier, result: ResolvedStreamResult) {
+        resolvedStreamCache.put("${trackId}_${tier.id}", result)
+    }
+
+    suspend fun searchArtists(query: String): List<Pair<String, String>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val url = "$SAAVN_BASE?__call=search.getArtistResults&api_version=4&_format=json&_marker=0&ctx=web6dot0&n=10&p=1&q=${URLEncoder.encode(query, "UTF-8")}"
+            NetworkModule.fastHttpClient.newCall(buildSaavnRequest(url)).execute().use { resp ->
+                val arr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("results") ?: return@use emptyList()
+                (0 until arr.length()).mapNotNull { arr.optJSONObject(it) }
+                    .map { decodeHtmlEntities(it.optString("name").ifBlank { it.optString("title") }) to upgradeArtworkUrl(it.optString("image")) }
+                    .filter { it.first.isNotBlank() }
+                    .distinctBy { it.first.lowercase() }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    /** Wikipedia intro, only when the page is clearly about a musician. */
+    private fun fetchArtistAbout(name: String): String = runCatching {
+        val title = URLEncoder.encode(name.replace(' ', '_'), "UTF-8")
+        val req = Request.Builder().url("https://en.wikipedia.org/api/rest_v1/page/summary/$title")
+            .header("User-Agent", "NChord (Android)").build()
+        NetworkModule.fastHttpClient.newCall(req).execute().use { resp ->
+            val o = JSONObject(resp.body?.string().orEmpty())
+            val music = Regex("singer|rapper|musician|band|composer|producer|songwriter|duo|music|DJ", RegexOption.IGNORE_CASE)
+            if (resp.isSuccessful && music.containsMatchIn(o.optString("description"))) o.optString("extract") else ""
+        }
+    }.getOrDefault("")
+
     suspend fun resolveFullLengthStream(
         track: TrackItem,
         qualityTier: AudioQualityTier = AudioQualityTier.LOSSLESS_LDAC,
@@ -893,17 +953,7 @@ object FullStreamEngine {
         // 2. Race Lossless FLAC, Official Catalog CDN, & Verified YouTube Music concurrently (zero sequential bottleneck!)
         val resolved: ResolvedStreamResult = run {
             val dabStudioJob = resolveScope.async {
-                if (effectiveAttempt <= 1) {
-                    runCatching {
-                            probeDabStudioCatalogStream(
-                                title = track.title,
-                                artist = track.artist,
-                                album = track.album,
-                                fallbackDurationMs = track.durationMs,
-                                preferLosslessFlac = true
-                            )
-                    }.getOrNull()
-                } else null
+                if (effectiveAttempt <= 1) findLossless(track) else null
             }
             val saavnJob = resolveScope.async {
                 if (effectiveAttempt == 0 && hadDirectSaavnUrl && !existingUrl.isNullOrBlank()) {
@@ -959,7 +1009,17 @@ object FullStreamEngine {
 
             val primary = when {
                 qualityTier == AudioQualityTier.LOSSLESS_LDAC && effectiveAttempt == 0 -> {
-                    withTimeoutOrNull(1_500L) { dabStudioJob.await() } ?: saavnJob.await() ?: innerTubeJob.await()
+                    // Fastest wins. Lossy gets a short grace for lossless; the rest upgrades mid-song.
+                    val lossy = resolveScope.async {
+                        val first = firstPlayable(saavnJob, innerTubeJob)
+                        if (first != null && first.second === innerTubeJob) {
+                            withTimeoutOrNull(300L) { saavnJob.await() } ?: first.first
+                        } else first?.first
+                    }
+                    val first = firstPlayable(dabStudioJob, lossy)
+                    if (first != null && first.second === lossy) {
+                        withTimeoutOrNull(600L) { dabStudioJob.await() } ?: first.first
+                    } else first?.first
                 }
                 preferYtmFirst -> {
                     innerTubeJob.await() ?: saavnJob.await() ?: withTimeoutOrNull(2_400L) { dabStudioJob.await() }

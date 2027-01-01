@@ -70,12 +70,13 @@ fun AdvancedSources(relay: String, onSaveRelay: (String) -> Unit) {
                     }
                     Switch(addon, { addon = it; PlaybackSources.useAddon = it }, enabled = addonName != null)
                 }
-                OutlinedTextField(input, { input = it }, Modifier.fillMaxWidth(), label = { Text("Manifest URL or JSON") }, shape = RoundedCornerShape(14.dp))
+                OutlinedTextField(input, { input = it }, Modifier.fillMaxWidth(), label = { Text("Link (https://x.vercel.app) or manifest") }, shape = RoundedCornerShape(14.dp))
                 SettingsButton("Test and add", {
                     status = "Testing…"
                     scope.launch {
                         status = withContext(Dispatchers.IO) { PlaybackSources.install(input) }
                         addonName = PlaybackSources.addonName
+                        addon = PlaybackSources.useAddon
                     }
                 }, enabled = input.isNotBlank())
                 if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall, color = muted)

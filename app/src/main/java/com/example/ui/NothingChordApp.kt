@@ -412,6 +412,7 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
             isSaved = menuTrack.id in savedIds,
             isDownloaded = menuTrack.id in downloadedTrackIds || menuTrack.isDownloaded,
             isDownloading = downloadProgress.containsKey(menuTrack.id),
+            downloadProgress = downloadProgress[menuTrack.id],
             sleepTimerRemainingMinutes = uiState.sleepTimerRemainingMinutes,
             playlistContextId = ctxPid,
             trackIndexInPlaylist = idxInPlaylist,
@@ -421,6 +422,7 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
             onDownloadOffline = { viewModel.downloadTrackOffline(menuTrack) },
             onRemoveOffline = { viewModel.removeOfflineDownload(menuTrack) },
             onSetSleepTimer = { viewModel.setSleepTimer(it) },
+            onPlayNow = { viewModel.playTrackFromContext(menuTrack) },
             onPlayNext = { viewModel.playTrackNext(menuTrack) },
             onAddToQueue = { viewModel.addTrackToQueueEnd(menuTrack) },
             onOpenAddToPlaylist = { viewModel.openAddToPlaylistSheet(menuTrack) },
@@ -588,6 +590,7 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
                         if (activeCollection != null) {
                             CollectionDetailScreen(
                                 page = activeCollection,
+                                likedTracks = savedTracks,
                                 currentTrackId = currentTrackId,
                                 isPlaying = isPlaying,
                                 savedIds = savedIds,
@@ -967,6 +970,7 @@ private fun ExpandedMainStage(
                 if (activeCollection != null) {
                     CollectionDetailScreen(
                         page = activeCollection,
+                        likedTracks = savedTracks,
                         currentTrackId = currentTrackId,
                         isPlaying = isPlaying,
                         savedIds = savedIds,
@@ -1273,6 +1277,7 @@ private fun AnimatedTabContent(
                 onSelectFilter = { viewModel.setSearchFilter(it) },
                 onOpenPlaylist = { viewModel.openCarouselPlaylist(it) },
                 onImportPlaylistUrl = { viewModel.importPlaylistFromUrl(it) },
+                onOpenArtist = { viewModel.openArtistPage(it) },
                 onPlayTrack = { track, list -> viewModel.playTrackFromContext(track, list) },
                 onToggleSave = { viewModel.toggleSaveTrack(it) },
                 onSwipeAddToQueue = { viewModel.addTrackToQueueEnd(it) },

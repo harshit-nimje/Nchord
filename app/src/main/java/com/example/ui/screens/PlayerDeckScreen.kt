@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import kotlin.math.roundToInt
+import androidx.compose.ui.layout.layout
 import android.graphics.drawable.BitmapDrawable
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -126,7 +128,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.lerp as lerpText
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
@@ -1196,21 +1197,16 @@ fun FullScreenNothingPlayer(
                                         .minimumInteractiveComponentSize()
                                         .testTag("full_player_download_button")
                                 ) {
-                                    if (isTrackDownloading) {
-                                        CircularProgressIndicator(
-                                            modifier = Modifier.size(18.dp),
-                                            strokeWidth = 2.dp,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    } else {
+                                    com.example.ui.components.DownloadRing(downloadProgress[track.id], 32.dp) {
                                         Icon(
                                             imageVector = if (isTrackDownloaded) Icons.Filled.DownloadDone else Icons.Filled.Download,
                                             contentDescription = if (isTrackDownloaded) "Remove offline copy" else "Download song in app",
-                                            tint = if (isTrackDownloaded) {
+                                            tint = if (isTrackDownloaded || isTrackDownloading) {
                                                 MaterialTheme.colorScheme.primary
                                             } else {
                                                 MaterialTheme.colorScheme.onBackground.copy(alpha = 0.8f)
-                                            }
+                                            },
+                                            modifier = Modifier.size(if (isTrackDownloading) 18.dp else 24.dp)
                                         )
                                     }
                                 }
@@ -1546,6 +1542,9 @@ private fun LiveSyncedLyricsPane(
         onResetOffset = onResetOffset
     )
 }
+
+/** 21sp resting / 27sp active. */
+private const val LYRIC_REST_SCALE = 21f / 27f
 
 /**
  * One line: whatever the synced lyrics say is being sung at this moment. Nothing when the
@@ -1934,16 +1933,8 @@ private fun SyncedLyricsStage(
                         ),
                         label = "lyric_depth_alpha"
                     )
-                    val lineScale by animateFloatAsState(
-                        targetValue = if (isCurrent) 1.04f else 0.96f,
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMediumLow
-                        ),
-                        label = "lyric_focus_scale"
-                    )
-                    // One 0..1 value drives size, weight and colour, so a line grows into the
-                    // highlight instead of being swapped for a different Text (which read as a blink).
+                    // One 0..1 value drives size and colour. Text is always laid out at active size and
+                    // weight, then scaled down, so line breaks never change.
                     val activation by animateFloatAsState(
                         targetValue = if (isCurrent) 1f else 0f,
                         animationSpec = spring(
@@ -1956,11 +1947,18 @@ private fun SyncedLyricsStage(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .graphicsLayer {
-                                scaleX = lineScale
-                                scaleY = lineScale
-                                alpha = lineAlpha
-                                transformOrigin = TransformOrigin(0f, 0.5f)
+                            .layout { measurable, constraints ->
+                                val placeable = measurable.measure(constraints)
+                                val scale = LYRIC_REST_SCALE + (1f - LYRIC_REST_SCALE) * activation
+                                // Height follows the visual size so resting lines leave no gaps.
+                                layout(placeable.width, (placeable.height * scale).roundToInt()) {
+                                    placeable.placeWithLayer(0, 0) {
+                                        scaleX = scale
+                                        scaleY = scale
+                                        alpha = lineAlpha
+                                        transformOrigin = TransformOrigin(0f, 0f)
+                                    }
+                                }
                             }
                             .clip(RoundedCornerShape(14.dp))
                             .clickable(
@@ -1986,7 +1984,7 @@ private fun SyncedLyricsStage(
                                 withStyle(
                                     SpanStyle(
                                         fontFamily = LyricsFontFamily,
-                                        fontWeight = if (activation > 0.5f) FontWeight.Bold else FontWeight.Normal,
+                                        fontWeight = FontWeight.Bold,
                                         color = lerp(baseOnBg.copy(alpha = restAlpha), baseOnBg, litNow),
                                         shadow = if (litNow > 0f) Shadow(
                                             color = glowColor.copy(alpha = 0.5f * litNow),
@@ -2004,9 +2002,9 @@ private fun SyncedLyricsStage(
                             text = styled,
                             style = MaterialTheme.typography.titleLarge.copy(
                                 fontFamily = LyricsFontFamily,
-                                fontSize = lerpText(22.sp, 27.sp, activation),
-                                lineHeight = lerpText(30.sp, 36.sp, activation),
-                                letterSpacing = (-0.3).sp * activation
+                                fontSize = 27.sp,
+                                lineHeight = 36.sp,
+                                letterSpacing = (-0.3).sp
                             ),
                             modifier = Modifier.fillMaxWidth()
                         )

@@ -1,5 +1,9 @@
 package com.example.ui.components
 
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -91,6 +95,8 @@ fun NothingTrackOptionsSheet(
     isSaved: Boolean,
     isDownloaded: Boolean = false,
     isDownloading: Boolean = false,
+    downloadProgress: Float? = null,
+    onPlayNow: (() -> Unit)? = null,
     sleepTimerRemainingMinutes: Int? = null,
     playlistContextId: String? = null,
     trackIndexInPlaylist: Int = -1,
@@ -115,6 +121,9 @@ fun NothingTrackOptionsSheet(
     onToggleAudioStats: () -> Unit = {}
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    var showInfo by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -252,6 +261,23 @@ fun NothingTrackOptionsSheet(
             HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
             Spacer(modifier = Modifier.height(6.dp))
 
+            SheetSection("PLAY")
+            if (onPlayNow != null) {
+                SheetOptionRow(
+                    icon = Icons.Filled.PlayArrow,
+                    title = "Play Now",
+                    subtitle = null,
+                    onClick = { onDismiss(); onPlayNow() },
+                    tag = "sheet_row_play_now"
+                )
+            }
+            SheetOptionRow(
+                icon = Icons.Filled.Radio,
+                title = "Start Track Radio",
+                subtitle = "Continuous mix inspired by ${track.title}",
+                onClick = { onStartTrackRadio(); onDismiss() },
+                tag = "sheet_row_track_radio"
+            )
             if (qualityLabel != null) {
                 SheetOptionRow(
                     icon = Icons.Filled.GraphicEq,
@@ -268,6 +294,7 @@ fun NothingTrackOptionsSheet(
             if (onDownloadOffline != null || onRemoveOffline != null) {
                 SheetOptionRow(
                     icon = if (isDownloaded) Icons.Filled.DownloadDone else Icons.Filled.Download,
+                    progress = downloadProgress,
                     title = when {
                         isDownloading -> "Downloading to In-App Vault…"
                         isDownloaded -> "Remove Offline Download"
@@ -290,28 +317,7 @@ fun NothingTrackOptionsSheet(
                 )
             }
 
-            SheetOptionRow(
-                icon = Icons.AutoMirrored.Filled.PlaylistAdd,
-                title = "Add to Playlist",
-                subtitle = "Save to your Nchord or synced Spotify playlist",
-                onClick = {
-                    onDismiss()
-                    onOpenAddToPlaylist()
-                },
-                tag = "sheet_row_add_to_playlist"
-            )
-
-            SheetOptionRow(
-                icon = Icons.Filled.Radio,
-                title = "Start Track Radio",
-                subtitle = "Continuous mix inspired by ${track.title}",
-                onClick = {
-                    onStartTrackRadio()
-                    onDismiss()
-                },
-                tag = "sheet_row_track_radio"
-            )
-
+            SheetSection("EXPLORE")
             SheetOptionRow(
                 icon = Icons.Filled.Album,
                 title = "Go to Album",
@@ -334,6 +340,56 @@ fun NothingTrackOptionsSheet(
                 tag = "sheet_row_go_to_artist"
             )
 
+            SheetSection("MORE")
+            SheetOptionRow(
+                icon = Icons.Filled.Info,
+                title = "Song Info",
+                subtitle = if (showInfo) "Hide details" else "Album, length, source, quality",
+                onClick = { showInfo = !showInfo },
+                tag = "sheet_row_song_info"
+            )
+            if (showInfo) {
+                val secs = track.durationMs / 1000
+                Text(
+                    text = listOf(
+                        "Title" to track.title,
+                        "Artist" to track.artist,
+                        "Album" to track.album,
+                        "Length" to "%d:%02d".format(secs / 60, secs % 60),
+                        "Source" to track.sourceType.name.replace('_', ' '),
+                        "Quality" to track.streamQualityBadge.orEmpty(),
+                        "Offline" to if (isDownloaded) "Yes" else "No"
+                    ).filter { it.second.isNotBlank() }.joinToString("\n") { "${it.first}: ${it.second}" },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.72f),
+                    modifier = Modifier.padding(start = 43.dp, bottom = 8.dp)
+                )
+            }
+            SheetOptionRow(
+                icon = Icons.Filled.ContentCopy,
+                title = "Copy Title & Artist",
+                subtitle = null,
+                onClick = {
+                    clipboard.setText(androidx.compose.ui.text.AnnotatedString("${track.title} - ${track.artist}"))
+                    onDismiss()
+                },
+                tag = "sheet_row_copy"
+            )
+            SheetOptionRow(
+                icon = Icons.Filled.OpenInNew,
+                title = "Open in YouTube Music",
+                subtitle = null,
+                onClick = {
+                    val q = android.net.Uri.encode("${track.title} ${track.artist}")
+                    runCatching {
+                        context.startActivity(
+                            android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://music.youtube.com/search?q=$q"))
+                        )
+                    }
+                    onDismiss()
+                },
+                tag = "sheet_row_open_ytm"
+            )
             if (onSetSleepTimer != null) {
                 val nextTimer = when (sleepTimerRemainingMinutes) {
                     null -> 15
@@ -462,7 +518,8 @@ private fun SheetOptionRow(
     subtitle: String?,
     onClick: () -> Unit,
     tag: String,
-    tint: Color = Color.White
+    tint: Color = Color.White,
+    progress: Float? = null
 ) {
     Row(
         modifier = Modifier
@@ -474,12 +531,14 @@ private fun SheetOptionRow(
             .testTag(tag),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = tint.copy(alpha = 0.88f),
-            modifier = Modifier.size(21.dp)
-        )
+        DownloadRing(progress, 24.dp) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint.copy(alpha = 0.88f),
+                modifier = Modifier.size(if (progress != null) 14.dp else 21.dp)
+            )
+        }
         Spacer(modifier = Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -498,6 +557,16 @@ private fun SheetOptionRow(
             }
         }
     }
+}
+
+@Composable
+private fun SheetSection(label: String) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.labelSmall,
+        color = Color.White.copy(alpha = 0.45f),
+        modifier = Modifier.padding(start = 8.dp, top = 10.dp, bottom = 2.dp)
+    )
 }
 
 /**

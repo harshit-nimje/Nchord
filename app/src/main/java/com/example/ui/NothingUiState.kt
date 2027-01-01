@@ -21,7 +21,8 @@ enum class NothingTab(val route: String) {
 enum class SearchFilter(val label: String) {
     ALL("All"),
     SONGS("Songs"),
-    PLAYLISTS("Playlists")
+    PLAYLISTS("Playlists"),
+    ARTISTS("Artists")
 }
 
 @Immutable

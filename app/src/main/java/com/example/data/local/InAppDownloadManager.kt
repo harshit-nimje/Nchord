@@ -30,6 +30,10 @@ class InAppDownloadManager(private val context: Context) {
     private val _downloadProgressFlow = MutableStateFlow<Map<String, Float>>(emptyMap())
     val downloadProgressFlow: StateFlow<Map<String, Float>> = _downloadProgressFlow.asStateFlow()
 
+    fun setPending(trackId: String, pending: Boolean) {
+        _downloadProgressFlow.update { if (pending) it + (trackId to 0.02f) else it - trackId }
+    }
+
     fun sanitizeTrackIdForVault(rawId: String): String {
         val cleaned = rawId.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(84)
         return cleaned.ifBlank { "track_${rawId.hashCode().toUInt()}" }

@@ -106,7 +106,8 @@ class NothingMusicRepository(
         }
     }
 
-    val savedTracksFlow: Flow<List<TrackItem>> = musicDao.observeSavedTracks().map { list ->
+    val savedTracksFlow: Flow<List<TrackItem>> = musicDao.observeSavedTracks().map { rows ->
+        val list = rows.distinctBy { com.example.domain.songKey(it.title, it.artist) }
         list.map { it.toDomain() }
     }
 
@@ -447,7 +448,12 @@ class NothingMusicRepository(
                 // Sync Spotify Liked Songs into local Room Vault (non-destructive ignore so local timestamps stay intact)
                 if (savedTracksList.isNotEmpty()) {
                     runCatching {
-                        musicDao.insertSavedTracksIgnore(savedTracksList.map { it.toSavedEntity() })
+                        val have = musicDao.observeSavedTracks().first().map { com.example.domain.songKey(it.title, it.artist) }.toSet()
+                        musicDao.insertSavedTracksIgnore(
+                            savedTracksList.distinctBy { com.example.domain.songKey(it.title, it.artist) }
+                                .filter { com.example.domain.songKey(it.title, it.artist) !in have }
+                                .map { it.toSavedEntity() }
+                        )
                     }
                 }
 
@@ -1246,15 +1252,21 @@ class NothingMusicRepository(
             return@withContext Result.success(existing.toDomain())
         }
         val settings = prefsStore.glyphSettingsFlow.first()
-        val resolved = FullStreamEngine.resolveFullLengthStream(
-            track = track,
-            qualityTier = settings.audioQualityTier,
-            customPipedNode = settings.customPipedInstance,
-            forceAlternate = false
-        )
-        downloadManager.downloadToInternalVault(track, resolved).map { savedEntity ->
-            musicDao.upsertDownloadedTrack(savedEntity)
-            savedEntity.toDomain()
+        downloadManager.setPending(track.id, true) // ring shows from the tap
+        try {
+            val lossless = if (settings.audioQualityTier == AudioQualityTier.LOSSLESS_LDAC) FullStreamEngine.findLossless(track) else null
+            val resolved = lossless ?: FullStreamEngine.resolveFullLengthStream(
+                track = track,
+                qualityTier = settings.audioQualityTier,
+                customPipedNode = settings.customPipedInstance,
+                forceAlternate = false
+            )
+            downloadManager.downloadToInternalVault(track, resolved).map { savedEntity ->
+                musicDao.upsertDownloadedTrack(savedEntity)
+                savedEntity.toDomain()
+            }
+        } finally {
+            downloadManager.setPending(track.id, false)
         }
     }
 
@@ -1268,6 +1280,14 @@ class NothingMusicRepository(
         val existing = musicDao.getDownloadedTrack(trackId) ?: return@withContext false
         downloadManager.verifyLocalFile(existing.localFilePath) != null
     }
+
+    suspend fun findLosslessUpgrade(track: TrackItem): ResolvedStreamResult? {
+        val tier = streamTier(prefsStore.glyphSettingsFlow.first())
+        if (tier != AudioQualityTier.LOSSLESS_LDAC) return null
+        return FullStreamEngine.findLossless(track)?.also { FullStreamEngine.cacheStream(track.id, tier, it) }
+    }
+
+    suspend fun clearAllUnplayable() = prefsStore.clearAllUnplayable()
 
     suspend fun prewarmTrackStream(track: TrackItem) {
         if (track.sourceType == AudioSourceType.LOCAL_FILE) return
@@ -1545,13 +1565,14 @@ class NothingMusicRepository(
      * Updates local Room Vault immediately AND syncs PUT / DELETE `/v1/me/tracks` with Spotify if connected!
      */
     suspend fun toggleSaveTrack(track: TrackItem): Boolean = withContext(Dispatchers.IO) {
-        val nowSaved = if (musicDao.isTrackSaved(track.id)) {
-            musicDao.deleteSavedTrack(track.id)
-            false
-        } else {
-            musicDao.insertSavedTrack(track.toSavedEntity())
-            true
-        }
+        val wasSaved = musicDao.isTrackSaved(track.id)
+        val key = com.example.domain.songKey(track.title, track.artist)
+        // Same song under another source's id: remove every copy, keep at most this one.
+        musicDao.observeSavedTracks().first()
+            .filter { it.id == track.id || com.example.domain.songKey(it.title, it.artist) == key }
+            .forEach { musicDao.deleteSavedTrack(it.id) }
+        val nowSaved = !wasSaved
+        if (nowSaved) musicDao.insertSavedTrack(track.toSavedEntity())
 
         val bearer = getValidSpotifyBearer()
         if (bearer != null) {
@@ -1751,12 +1772,7 @@ class NothingMusicRepository(
                 continue
             }
             probeSemaphore.withPermit {
-                val playable = runCatching {
-                    FullStreamEngine.quickProbeTrackPlayable(track, qualityTier)
-                }.getOrDefault(true)
-                if (!playable) {
-                    prefsStore.markTrackUnplayable(track.id)
-                }
+                runCatching { FullStreamEngine.quickProbeTrackPlayable(track, qualityTier) }
             }
         }
     }

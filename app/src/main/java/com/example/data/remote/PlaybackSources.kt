@@ -23,7 +23,7 @@ object PlaybackSources {
     private fun get(url: String): String {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 4000
-        c.readTimeout = 4000
+        c.readTimeout = 7000
         try {
             check(c.responseCode == 200) { "HTTP ${c.responseCode}" }
             return c.inputStream.bufferedReader().use { it.readText() }
@@ -32,18 +32,28 @@ object PlaybackSources {
 
     private fun query(template: String, q: String) = JSONObject(get(template.replace("{query}", Uri.encode(q))))
 
-    /** Accepts a manifest URL or raw JSON: {"name":"..","search":"https://host/find?q={query}"}. Blocking. */
+    /** Accepts a deployed base URL, a {query} search URL, a manifest URL or raw manifest JSON. Blocking. */
     fun install(input: String): String = try {
-        val text = input.trim()
-        val m = JSONObject(if (text.startsWith("{")) text else get(text))
-        val search = m.getString("search")
-        require(search.startsWith("http") && "{query}" in search) { "search must be a URL containing {query}" }
-        query(search, "test") // must answer with JSON
-        val name = m.optString("name", "Add-on")
-        prefs?.edit()?.putString("addon_name", name)?.putString("addon_search", search)?.apply()
+        val text = input.trim().trimEnd('/')
+        val manifest = when {
+            text.startsWith("{") -> JSONObject(text)
+            "{query}" in text -> null
+            else -> runCatching { JSONObject(get(text)).takeIf { it.has("search") } }.getOrNull()
+                ?: runCatching { JSONObject(get("$text/manifest.json")).takeIf { it.has("search") } }.getOrNull()
+        }
+        val candidates = when {
+            manifest != null -> listOf(manifest.getString("search"))
+            "{query}" in text -> listOf(text)
+            else -> listOf("$text/search?q={query}", "$text/api/search?q={query}")
+        }
+        val search = candidates.firstOrNull {
+            it.startsWith("http") && "{query}" in it && runCatching { query(it, "test") }.isSuccess
+        } ?: error("no JSON search endpoint")
+        val name = manifest?.optString("name")?.ifBlank { null } ?: Uri.parse(search).host ?: "Add-on"
+        prefs?.edit()?.putString("addon_name", name)?.putString("addon_search", search)?.putBoolean("use_addon", true)?.apply()
         "$name works"
     } catch (e: Exception) {
-        "Failed: ${e.message}. Needs {\"name\":\"..\",\"search\":\"https://host/find?q={query}\"} replying {\"url\":..,\"format\":\"flac\"}. Other apps' add-on manifests don't work."
+        "Failed: ${e.message}. Link must reply {\"url\":..,\"format\":\"flac\"} at /search?q= or /api/search?q="
     }
 
     /** Search reply: {"url":"https://..","format":"flac"}. Null drops to the next rung. Blocking. */

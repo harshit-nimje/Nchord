@@ -331,6 +331,7 @@ class NothingChordViewModel(
                 AudioDsp.applyLoudness(it.loudnessEnabled)
             }
         }
+        viewModelScope.launch { repository.clearAllUnplayable() } // old false positives
         audioEngine.onStreamError = { failedTrack ->
             retryWithAlternateEngine(failedTrack)
         }
@@ -2066,17 +2067,14 @@ class NothingChordViewModel(
             }
 
             if (resolved.url.isNullOrBlank()) {
-                repository.markTrackUnplayable(track.id)
-                emitFeedback("Unavailable • ${track.title}")
+                // Usually a network blip: one more full pass, then stop here. Never skip.
+                kotlinx.coroutines.delay(2_000L)
+                resolved = repository.resolvePlayableStream(track)
+            }
+            if (resolved.url.isNullOrBlank()) {
+                audioEngine.fail("Couldn't load. Tap play to retry")
+                emitFeedback("Couldn't load • ${track.title}. Tap play to retry")
                 lyricsJob.cancel()
-                val rest = _uiState.value.queue
-                val nextPlayable = (order.index + 1 until rest.size).firstOrNull { i ->
-                    val id = rest[i].id
-                    id !in unplayableTrackIds.value || id in downloadedTrackIds.value
-                }
-                if (nextPlayable != null) {
-                    playTrackFromContext(rest[nextPlayable], rest, true, nextPlayable)
-                }
                 return@launch
             }
 
@@ -2104,6 +2102,17 @@ class NothingChordViewModel(
                 bitPerfectUsb = currentSettings.bitPerfectUsbDac,
                 allowRetryCallback = true
             )
+            if (!isOfflineVaultPlay && track.sourceType != AudioSourceType.LOCAL_FILE &&
+                !resolved.codecLabel.startsWith("FLAC")
+            ) {
+                launch {
+                    val better = repository.findLosslessUpgrade(track) ?: return@launch
+                    kotlinx.coroutines.withTimeoutOrNull(20_000L) {
+                        audioState.first { it.currentTrack?.id == track.id && !it.isBuffering }
+                    } ?: return@launch
+                    audioEngine.upgradeStream(track.id, better, currentSettings.audioQualityTier, currentSettings.bitPerfectUsbDac)
+                }
+            }
             if (playHistory.lastOrNull()?.id != track.id) {
                 playHistory.addLast(track)
                 if (playHistory.size > 200) playHistory.removeFirst()
@@ -2188,38 +2197,26 @@ class NothingChordViewModel(
     private fun retryWithAlternateEngine(failedTrack: TrackItem) {
         retryJob?.cancel()
         retryJob = viewModelScope.launch {
-            val nextAttempt = streamRetryAttempt + 1
-            if (nextAttempt > 3) {
-                repository.markTrackUnplayable(failedTrack.id)
-                emitFeedback("Unavailable • ${failedTrack.title}")
-                skipNext()
-                return@launch
-            }
-            streamRetryAttempt = nextAttempt
             val currentSettings = glyphSettings.value
-            val altResolved = repository.resolvePlayableStream(
-                track = failedTrack,
-                forceAlternate = true,
-                attemptIndex = nextAttempt
-            )
-            if (!altResolved.url.isNullOrBlank()) {
-                val updated = failedTrack.copy(
-                    audioStreamUrl = altResolved.url,
-                    durationMs = altResolved.durationMs.coerceAtLeast(30_000L),
-                    streamQualityBadge = "${altResolved.codecLabel} • ${altResolved.bitrateKbps}k"
-                )
+            while (streamRetryAttempt < 3) {
+                val attempt = ++streamRetryAttempt
+                val alt = repository.resolvePlayableStream(failedTrack, forceAlternate = true, attemptIndex = attempt)
+                if (alt.url.isNullOrBlank()) continue
                 audioEngine.playTrack(
-                    track = updated,
-                    resolved = altResolved,
+                    track = failedTrack.copy(
+                        audioStreamUrl = alt.url,
+                        durationMs = alt.durationMs.coerceAtLeast(30_000L),
+                        streamQualityBadge = "${alt.codecLabel} • ${alt.bitrateKbps}k"
+                    ),
+                    resolved = alt,
                     qualityTier = currentSettings.audioQualityTier,
                     bitPerfectUsb = currentSettings.bitPerfectUsbDac,
-                    allowRetryCallback = nextAttempt < 3
+                    allowRetryCallback = true
                 )
-            } else if (nextAttempt >= 3) {
-                repository.markTrackUnplayable(failedTrack.id)
-                emitFeedback("Unavailable • ${failedTrack.title}")
-                skipNext()
+                return@launch
             }
+            audioEngine.fail("Couldn't play. Tap play to retry")
+            emitFeedback("Couldn't play • ${failedTrack.title}. Tap play to retry")
         }
     }
 
@@ -2254,6 +2251,13 @@ class NothingChordViewModel(
         if (com.example.data.remote.PlaybackSources.spotifyOnly) {
             viewModelScope.launch { repository.toggleSpotify() }
             return
+        }
+        if (audioEngine.state.value.errorMessage != null) {
+            val s = _uiState.value
+            s.queue.getOrNull(s.currentQueueIndex)?.let {
+                playTrackFromContext(it, s.queue, true, s.currentQueueIndex)
+                return
+            }
         }
         audioEngine.togglePlayPause()
     }

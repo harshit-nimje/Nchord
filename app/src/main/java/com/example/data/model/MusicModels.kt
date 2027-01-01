@@ -224,7 +224,8 @@ data class CollectionPageState(
     val isLoading: Boolean = false,
     val userPlaylistId: String? = null,
     val spotifyPlaylistId: String? = null,
-    val artistNameForNav: String? = null
+    val artistNameForNav: String? = null,
+    val about: String = ""
 )
 
 @Immutable

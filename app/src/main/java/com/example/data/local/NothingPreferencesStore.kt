@@ -251,6 +251,10 @@ class NothingPreferencesStore(private val context: Context) {
         context.nothingDataStore.edit { it[Keys.DISPLAY_REFRESH_POLICY] = policy.id }
     }
 
+    suspend fun clearAllUnplayable() {
+        context.nothingDataStore.edit { it.remove(Keys.UNPLAYABLE_TRACK_IDS) }
+    }
+
     suspend fun markTrackUnplayable(trackId: String) {
         val clean = trackId.trim()
         if (clean.isEmpty()) return

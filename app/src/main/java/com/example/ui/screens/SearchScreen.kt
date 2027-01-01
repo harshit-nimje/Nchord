@@ -48,6 +48,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -108,7 +109,8 @@ fun SearchScreen(
     onToggleSave: (TrackItem) -> Unit,
     onSwipeAddToQueue: (TrackItem) -> Unit,
     onLongClickTrack: (TrackItem) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onOpenArtist: (String) -> Unit = {}
 ) {
     var showImportUrlDialog by remember { mutableStateOf(false) }
     val searchFocusRequester = remember { FocusRequester() }
@@ -264,9 +266,19 @@ fun SearchScreen(
             val top = partitionedSongs.topMatch
             if (top != null) listOf(top) + partitionedSongs.remainingTracks else displayedSongs
         }
-        val showSongs = uiState.searchFilter != SearchFilter.PLAYLISTS
-        val showPlaylists = uiState.searchFilter != SearchFilter.SONGS
+        val showSongs = uiState.searchFilter == SearchFilter.ALL || uiState.searchFilter == SearchFilter.SONGS
+        val showPlaylists = uiState.searchFilter == SearchFilter.ALL || uiState.searchFilter == SearchFilter.PLAYLISTS
+        val showArtists = uiState.searchFilter == SearchFilter.ALL || uiState.searchFilter == SearchFilter.ARTISTS
+        val artists by produceState(emptyList<Pair<String, String>>(), uiState.searchQuery) {
+            val q = uiState.searchQuery.trim()
+            value = emptyList()
+            if (q.length >= 2) {
+                kotlinx.coroutines.delay(350L)
+                value = com.example.data.remote.FullStreamEngine.searchArtists(q)
+            }
+        }
         val hasDisplayedResults =
+            (showArtists && artists.isNotEmpty()) ||
             (showSongs && displayedSongs.isNotEmpty()) ||
                 (showPlaylists && uiState.searchPlaylistsResults.isNotEmpty())
 
@@ -352,6 +364,38 @@ fun SearchScreen(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                            }
+                        }
+                    }
+
+                    if (showArtists && artists.isNotEmpty()) {
+                        item(key = "artists_row") {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                items(artists, key = { it.first }) { (name, image) ->
+                                    Column(
+                                        modifier = Modifier.width(84.dp).clickable { onOpenArtist(name) },
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        coil.compose.AsyncImage(
+                                            model = image,
+                                            contentDescription = name,
+                                            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                                            modifier = Modifier.size(76.dp).clip(androidx.compose.foundation.shape.CircleShape)
+                                                .background(MaterialTheme.colorScheme.surface)
+                                        )
+                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Text(
+                                            name,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onBackground,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
