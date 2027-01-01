@@ -555,15 +555,10 @@ fun NothingCleanHeader(
 
         Text(
             text = if (title.equals("nchord", ignoreCase = true)) remember {
-                when (java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)) {
-                    in 5..11 -> "Good morning"
-                    in 12..16 -> "Good afternoon"
-                    in 17..21 -> "Good evening"
-                    else -> "Late night"
-                }
+                com.example.domain.greeting(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY))
             } else title,
-            maxLines = 1,
-            style = MaterialTheme.typography.displaySmall.copy(fontSize = 26.sp),
+            maxLines = 2,
+            style = MaterialTheme.typography.displaySmall.copy(fontSize = 22.sp, lineHeight = 26.sp),
             color = MaterialTheme.colorScheme.onBackground,
             overflow = TextOverflow.Ellipsis
         )

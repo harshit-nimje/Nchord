@@ -22,7 +22,9 @@ class SwipeModel {
 
     private fun keys(t: TrackItem, hour: Int): List<String> {
         val a = t.artist.substringBefore(",").trim().lowercase()
-        return listOf("a:$a", "h${hour / 6}:$a", "d:${t.durationMs / 60_000}") + traits[t.id].orEmpty()
+        val tr = traits[t.id].orEmpty()
+        val combo = if (tr.size > 1) listOf("x:" + tr.joinToString("|")) else emptyList()
+        return listOf("a:$a", "h${hour / 6}:$a", "d:${t.durationMs / 60_000}") + tr + combo
     }
 
     private fun logit(t: TrackItem, hour: Int): Double =
@@ -46,9 +48,14 @@ class SwipeModel {
         return Match(percent, w != 0f || (count[keys(t, hour)[0]] ?: 0) > 0)
     }
 
-    /** UCB-style: unsure artists get tested; bonus shrinks as evidence grows. */
-    fun deckScore(t: TrackItem, hour: Int): Float =
-        probability(t, hour) + 0.35f / sqrt(1f + (count[keys(t, hour)[0]] ?: 0))
+    /** Swipes plus library taste; unsure artists and genres get tested, less as evidence grows. */
+    @Synchronized
+    fun deckScore(t: TrackItem, hour: Int, profile: UserTasteProfile = UserTasteProfile()): Float {
+        val genre = traits[t.id]?.firstOrNull()
+        return match(t, hour, profile).percent / 100f +
+            0.25f / sqrt(1f + (count[keys(t, hour)[0]] ?: 0)) +
+            0.10f / sqrt(1f + (genre?.let { count[it] } ?: 0))
+    }
 
     @Synchronized
     fun learn(t: TrackItem, liked: Boolean, weight: Float, hour: Int, now: Long = System.currentTimeMillis()) {
@@ -58,8 +65,10 @@ class SwipeModel {
         updatedAt = now
         val err = ((if (liked) 1f else 0f) - probability(t, hour)) * weight
         keys(t, hour).forEach {
-            long[it] = (long[it] ?: 0f) + 0.15f * err
-            phase[it] = (phase[it] ?: 0f) + 0.35f * err
+            // New keys learn fast, well-known ones stay steady.
+            val rate = (1f / sqrt(1f + 0.25f * (count[it] ?: 0))).coerceAtLeast(0.35f)
+            long[it] = (long[it] ?: 0f) + 0.18f * rate * err
+            phase[it] = (phase[it] ?: 0f) + 0.40f * rate * err
             count[it] = (count[it] ?: 0) + 1
         }
         onChange()

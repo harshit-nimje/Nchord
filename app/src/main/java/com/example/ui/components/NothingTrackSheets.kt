@@ -123,6 +123,7 @@ fun NothingTrackOptionsSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = androidx.compose.ui.platform.LocalContext.current
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    var showDevices by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     var showInfo by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
 
     ModalBottomSheet(
@@ -289,6 +290,14 @@ fun NothingTrackOptionsSheet(
                     },
                     tag = "player_quality_badge_pill"
                 )
+                SheetOptionRow(
+                    icon = Icons.Filled.GraphicEq,
+                    title = "Output Device",
+                    subtitle = "Volume, speaker, headphones, Bluetooth",
+                    onClick = { showDevices = !showDevices },
+                    tag = "sheet_row_output_device"
+                )
+                if (showDevices) OutputDeviceSection()
             }
 
             if (onDownloadOffline != null || onRemoveOffline != null) {

@@ -215,6 +215,12 @@ class NothingAudioEngine(private val context: Context) {
     }.getOrNull()
 
     init {
+        engineScope.launch { AudioOutput.preferred.collect { player?.setPreferredAudioDevice(it) } }
+        audioManager?.registerAudioDeviceCallback(object : android.media.AudioDeviceCallback() {
+            override fun onAudioDevicesRemoved(removed: Array<out android.media.AudioDeviceInfo>) {
+                if (removed.any { it.id == AudioOutput.preferred.value?.id }) AudioOutput.preferred.value = null
+            }
+        }, null)
         NothingMediaPlaybackService.actionHandler = { action ->
             engineScope.launch {
                 when (action) {
@@ -446,6 +452,7 @@ class NothingAudioEngine(private val context: Context) {
                 .setHandleAudioBecomingNoisy(false)
                 .build()
             exo.setWakeMode(C.WAKE_MODE_LOCAL)
+            exo.setPreferredAudioDevice(AudioOutput.preferred.value)
 
             val listenerFor = { p: ExoPlayer ->
                 playerListener(p, myToken, track, resolved, resolvedUrl, telemetry, qualityTier, bitPerfectUsb, allowRetryCallback)
@@ -664,6 +671,7 @@ class NothingAudioEngine(private val context: Context) {
             try {
                 next.setWakeMode(C.WAKE_MODE_LOCAL)
                 next.volume = 0f
+                next.setPreferredAudioDevice(AudioOutput.preferred.value)
                 var target = old.currentPosition + 4_000L
                 next.setMediaSource(buildMediaSource(context, url, resolved.requestHeaders))
                 next.seekTo(target)
