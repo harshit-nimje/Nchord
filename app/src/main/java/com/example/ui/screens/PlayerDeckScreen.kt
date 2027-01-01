@@ -44,6 +44,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Bedtime
 import androidx.compose.material.icons.filled.ClearAll
 import androidx.compose.material.icons.filled.Download
@@ -588,7 +589,8 @@ fun FullScreenNothingPlayer(
     onChangePlaybackSpeed: (Float) -> Unit,
     onStartEndlessFlow: () -> Unit = {},
     onAdjustLyricsOffset: (Long) -> Unit = {},
-    onResetLyricsOffset: () -> Unit = {}
+    onResetLyricsOffset: () -> Unit = {},
+    showAudioStatsHud: Boolean = false
 ) {
     BackHandler(onBack = onCollapse)
 
@@ -603,8 +605,6 @@ fun FullScreenNothingPlayer(
     val bgColor = MaterialTheme.colorScheme.background
     // Page 0 = Up Next (swipe right), Page 1 = Artwork (center default), Page 2 = Lyrics (swipe left)
     val pagerState = rememberPagerState(initialPage = 1, pageCount = { 3 })
-
-    var showAudioStatsHud by remember { mutableStateOf(false) }
 
     // Measure exact Y coordinate of the song title row so dots at/below it never animate
     var backdropRootY by remember { mutableFloatStateOf(0f) }
@@ -915,7 +915,7 @@ fun FullScreenNothingPlayer(
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Text(
-                                                    text = "UP NEXT • ${uiState.queue.size}",
+                                                    text = "QUEUE • ${uiState.queue.size}",
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                                 )
@@ -1143,28 +1143,6 @@ fun FullScreenNothingPlayer(
                                             .weight(1f, fill = false)
                                             .clickable { onOpenArtist(track.artist) }
                                     )
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.09f))
-                                            .clickable { showAudioStatsHud = !showAudioStatsHud }
-                                            .padding(horizontal = 9.dp, vertical = 3.dp)
-                                            .testTag("player_quality_badge_pill")
-                                    ) {
-                                        val exactQualityText = remember(audioState.streamTelemetry) {
-                                            val tel = audioState.streamTelemetry
-                                            if (tel.bitrateKbps > 0 && !tel.codecLabel.startsWith("Resolving")) {
-                                                "${tel.codecLabel} • ${tel.bitrateKbps}k"
-                                            } else {
-                                                "Resolving…"
-                                            }
-                                        }
-                                        Text(
-                                            text = exactQualityText,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onBackground
-                                        )
-                                    }
                                     if (uiState.sleepTimerRemainingMinutes != null) {
                                         Box(
                                             modifier = Modifier
@@ -1234,6 +1212,19 @@ fun FullScreenNothingPlayer(
                                     } else {
                                         MaterialTheme.colorScheme.onBackground
                                     }
+                                )
+                            }
+
+                            IconButton(
+                                onClick = { onOpenTrackOptions(track) },
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("full_player_more_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.MoreVert,
+                                    contentDescription = "Song options",
+                                    tint = MaterialTheme.colorScheme.onBackground
                                 )
                             }
                         }

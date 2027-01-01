@@ -188,6 +188,8 @@ data class NothingUiState(
     // Playback Queue, Sleep Timer & Lyrics
     val queue: List<TrackItem> = emptyList(),
     val currentQueueIndex: Int = -1,
+    val userQueuedCount: Int = 0, // songs right after the current one that the listener queued
+    val previousTrack: TrackItem? = null, // last song heard before this one
     val shuffleEnabled: Boolean = false,
     val flowShuffle: Boolean = false,
     val repeatMode: RepeatModeState = RepeatModeState.OFF,
