@@ -6,6 +6,7 @@ import android.graphics.drawable.BitmapDrawable
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animate
@@ -15,6 +16,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
@@ -92,6 +94,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -161,6 +164,8 @@ import kotlin.math.min
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -1788,14 +1793,29 @@ private fun SyncedLyricsStage(
     val activeIdx by activeIdxState
 
     LaunchedEffect(activeIdx, isTimeSynced) {
-        if (isTimeSynced && activeIdx in lyrics.indices) {
-            val viewportHeight = listState.layoutInfo.viewportSize.height
-            val centerOffset = if (viewportHeight > 0) -(viewportHeight / 3) else -150
-            listState.animateScrollToItem(
-                index = activeIdx,
-                scrollOffset = centerOffset
-            )
+        if (!isTimeSynced || activeIdx !in lyrics.indices) return@LaunchedEffect
+        val viewportHeight = listState.layoutInfo.viewportSize.height
+        if (viewportHeight <= 0) return@LaunchedEffect
+        // Rest the active line a third of the way down the stage.
+        val restingTop = viewportHeight / 3
+        // A far jump (a seek) snaps the line into view first; a normal advance never needs it.
+        if (listState.layoutInfo.visibleItemsInfo.none { it.index == activeIdx }) {
+            listState.scrollToItem(activeIdx)
         }
+        val item = snapshotFlow { listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == activeIdx } }
+            .filterNotNull()
+            .first()
+        val delta = (item.offset - restingTop).toFloat()
+        if (abs(delta) < 1f) return@LaunchedEffect
+        // One continuous glide: animateScrollToItem snaps the far part of the distance and
+        // overshoots the offset, which read as a jerk as the line settled.
+        listState.animateScrollBy(
+            value = delta,
+            animationSpec = tween(
+                durationMillis = (420 + abs(delta) / 6).toInt().coerceIn(420, 900),
+                easing = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+            )
+        )
     }
 
     val baseOnBg = MaterialTheme.colorScheme.onBackground

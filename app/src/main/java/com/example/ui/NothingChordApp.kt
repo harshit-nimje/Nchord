@@ -99,6 +99,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
 import com.example.BuildConfig
 import com.example.data.update.UpdateChecker
+import com.example.data.update.UpdateInfo
 import com.example.data.model.GlyphSettings
 import com.example.data.model.InsightsSnapshot
 import com.example.data.model.RecentGridTile
@@ -116,6 +117,7 @@ import com.example.ui.components.NothingCleanHeader
 import com.example.ui.components.NothingFeedbackPill
 import com.example.ui.components.NothingTrackOptionsSheet
 import com.example.ui.components.PlaylistEditorDialog
+import com.example.ui.components.UpdateAvailableDialog
 import com.example.ui.components.recordGlassBackdrop
 import com.example.ui.components.rememberGlassBackdropRig
 import com.example.ui.screens.CollectionDetailScreen
@@ -226,6 +228,10 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
     var editingPlaylistIdFromSheet by remember { mutableStateOf<String?>(null) }
     var showEqSheet by remember { mutableStateOf(false) }
     var updateStatus by remember { mutableStateOf<String?>(null) }
+    // The update the app found on launch, if GitHub has a newer release than this build.
+    var pendingUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+    var updateInstalling by remember { mutableStateOf(false) }
+    var updatePromptMessage by remember { mutableStateOf<String?>(null) }
     val updateScope = rememberCoroutineScope()
     val checkForUpdate: () -> Unit = {
         updateScope.launch {
@@ -286,6 +292,45 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
             onFinishOnboarding = { viewModel.completeOnboarding(it) }
         )
         return
+    }
+
+    // Once per app load, after setup is done: ask GitHub for the latest release and offer it.
+    LaunchedEffect(Unit) {
+        val info = UpdateChecker.latest() ?: return@LaunchedEffect
+        if (UpdateChecker.isNewer(info.version, BuildConfig.VERSION_NAME)) {
+            pendingUpdate = info
+        }
+    }
+
+    pendingUpdate?.let { info ->
+        UpdateAvailableDialog(
+            info = info,
+            installing = updateInstalling,
+            message = updatePromptMessage,
+            onLater = {
+                if (!updateInstalling) {
+                    pendingUpdate = null
+                    updatePromptMessage = null
+                }
+            },
+            onInstallNow = {
+                if (!updateInstalling) updateScope.launch {
+                    updateInstalling = true
+                    updatePromptMessage = "Downloading v${info.version}…"
+                    val apk = UpdateChecker.download(context, info)
+                    if (apk == null) {
+                        updatePromptMessage = "Download failed. Check your connection and try again."
+                    } else if (UpdateChecker.install(context, apk)) {
+                        pendingUpdate = null
+                        updatePromptMessage = null
+                        updateStatus = "Installer opened for v${info.version}"
+                    } else {
+                        updatePromptMessage = "Allow installs for Nchord, then tap Install now again."
+                    }
+                    updateInstalling = false
+                }
+            }
+        )
     }
 
     if (!uiState.isFullPlayerOpen &&
