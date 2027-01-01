@@ -91,10 +91,7 @@ fun SwipeScreen(
     match: (TrackItem) -> SwipeModel.Match,
     profile: UserTasteProfile,
     modifier: Modifier = Modifier,
-    onQueue: (PreviewCard) -> Unit = {},
-    onLyrics: (PreviewCard) -> Unit = {},
-    lyrics: com.example.data.remote.SwipeLyrics? = null,
-    position: () -> Long = { 0L }
+    onQueue: (PreviewCard) -> Unit = {}
 ) {
     var showStats by remember { mutableStateOf(false) }
     val pull = remember { mutableFloatStateOf(0f) }
@@ -133,7 +130,7 @@ fun SwipeScreen(
                             val score = remember(taste.swipes, profile) { match(card.track) }
                             SwipeCard(
                                 card, score, depth, pull, onSwipe, onToggle, playback,
-                                onQueue, onLyrics, lyrics?.takeIf { it.id == card.track.id }, position
+                                onQueue
                             )
                         }
                     }
@@ -218,10 +215,7 @@ private fun SwipeCard(
     onSwipe: (PreviewCard, Boolean?) -> Unit,
     onToggle: () -> Unit,
     playback: () -> Pair<Float, Boolean>,
-    onQueue: (PreviewCard) -> Unit,
-    onLyrics: (PreviewCard) -> Unit,
-    lyrics: com.example.data.remote.SwipeLyrics?,
-    position: () -> Long
+    onQueue: (PreviewCard) -> Unit
 ) {
     val track = card.track
     var now by remember { mutableStateOf(0f to false) }
@@ -252,7 +246,7 @@ private fun SwipeCard(
         if (queue) onQueue(card) else onSwipe(card, liked)
     }
     val drag = if (depth != 0) Modifier else Modifier.pointerInput(track.id) {
-        detectTapGestures { onLyrics(card) }
+        detectTapGestures { onToggle() }
     }.pointerInput(track.id) {
         width = size.width.toFloat()
         height = size.height.toFloat()
@@ -337,8 +331,8 @@ private fun SwipeCard(
             Body(track.artist, 15, Muted)
             if (depth == 0) {
                 Spacer(Modifier.height(14.dp))
-                Row(Modifier.fillMaxWidth().clickable(onClick = onToggle).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Body(if (now.second) "Pause" else "Play", 12, Muted)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Body(if (now.second) "Playing" else "Tap to play", 12, Muted)
                     Spacer(Modifier.width(10.dp))
                     Box(Modifier.weight(1f).height(3.dp).clip(RoundedCornerShape(50)).background(Color(0x33FFFFFF))) {
                         Box(Modifier.fillMaxWidth(now.first.coerceIn(0f, 1f)).fillMaxHeight().background(Red))
@@ -346,7 +340,6 @@ private fun SwipeCard(
                 }
             }
         }
-        if (depth == 0 && lyrics != null) LyricsOverlay(lyrics, position)
         VerdictOverlay { verdictFor(offset.value, width, height) }
         // Cards underneath are flat grey, which lets their edges read against the black page.
         if (depth > 0) Box(
@@ -369,33 +362,6 @@ private fun DotWave(modifier: Modifier = Modifier) {
             val a = (fade * fade * (0.42f + 0.32f * wave)).coerceIn(0f, 1f)
             if (a > 0.02f) drawCircle(Color.White.copy(alpha = a), step * (0.15f + 0.045f * wave), Offset((i + 0.5f) * step, (j + 0.5f) * step))
         }
-    }
-}
-
-/** Four lines of the hook. One size for all, so nothing re-wraps as the highlight moves. */
-@Composable
-private fun BoxScope.LyricsOverlay(lyrics: com.example.data.remote.SwipeLyrics, position: () -> Long) {
-    var at by remember { mutableStateOf(0L) }
-    LaunchedEffect(lyrics) {
-        while (true) { at = position(); delay(100) }
-    }
-    val active = if (lyrics.synced) lyrics.lines.indexOfLast { it.timestampMs <= at + 150L } else -1
-    val from = (active - 1).coerceAtLeast(0)
-    Column(
-        Modifier.matchParentSize().padding(bottom = 64.dp).background(Color.Black.copy(alpha = 0.82f)).padding(22.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically)
-    ) {
-        lyrics.lines.drop(from).take(4).forEachIndexed { i, line ->
-            Text(
-                line.text.ifBlank { "♪" },
-                color = if (from + i == active) Color.White else Color.White.copy(alpha = 0.38f),
-                fontFamily = com.example.ui.theme.LyricsFontFamily,
-                fontWeight = FontWeight.Bold, fontSize = 24.sp, lineHeight = 30.sp
-            )
-        }
-        if (lyrics.loading) Body("Syncing…", 12, Color.Gray)
-        else if (lyrics.lines.isEmpty()) Body("No synced lyrics for this one", 14, Color.Gray)
-        else if (!lyrics.synced) Body("Couldn't sync", 12, Color.Gray)
     }
 }
 

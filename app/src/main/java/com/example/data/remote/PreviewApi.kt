@@ -9,14 +9,6 @@ import org.json.JSONObject
 
 data class PreviewCard(val track: TrackItem, val previewUrl: String, val genre: String, val year: String)
 
-/** Lyrics open on a swipe card. [synced] means the player is on the full song, so times match. */
-data class SwipeLyrics(
-    val id: String,
-    val lines: List<com.example.data.model.LyricLine> = emptyList(),
-    val synced: Boolean = false,
-    val loading: Boolean = true
-)
-
 /** iTunes Search: 30 s highlight clips, no key. Blocking; call on IO. */
 object PreviewApi {
     fun search(term: String, offset: Int): List<PreviewCard> = runCatching {

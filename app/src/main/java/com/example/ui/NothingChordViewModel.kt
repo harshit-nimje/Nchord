@@ -1,6 +1,5 @@
 package com.example.ui
 
-import com.example.data.remote.SwipeLyrics
 import kotlinx.coroutines.awaitAll
 import com.example.data.remote.PreviewCard
 import com.example.data.remote.PreviewApi
@@ -2466,9 +2465,6 @@ class NothingChordViewModel(
     private val _deck = MutableStateFlow<List<PreviewCard>>(emptyList())
     val deck: StateFlow<List<PreviewCard>> = _deck
     private class Undo(val card: PreviewCard, val restore: () -> Unit, val saved: Boolean, val queued: Boolean)
-    private val _swipeLyrics = MutableStateFlow<SwipeLyrics?>(null)
-    val swipeLyrics: StateFlow<SwipeLyrics?> = _swipeLyrics
-    private var lyricsJob: Job? = null
     private val undos = ArrayDeque<Undo>()
     private val shown = HashSet<String>()
     private var deckJob: Job? = null
@@ -2575,51 +2571,14 @@ class NothingChordViewModel(
     fun togglePreview() = previews.toggle()
     fun previewState() = previews.state()
     fun pausePreview() = previews.pause()
-    fun leaveSwipe() {
-        closeLyrics()
-        previews.release()
-    }
-    fun previewPosition() = previews.positionMs()
+    fun leaveSwipe() = previews.release()
 
-    private fun closeLyrics() {
-        lyricsJob?.cancel()
-        _swipeLyrics.value = null
-    }
-
-    fun toggleSwipeLyrics(card: PreviewCard) {
-        val open = _swipeLyrics.value?.id == card.track.id
-        closeLyrics()
-        if (open) return
-        val t = card.track
-        _swipeLyrics.value = SwipeLyrics(t.id)
-        lyricsJob = viewModelScope.launch {
-            val stream = async {
-                com.example.data.remote.FullStreamEngine.resolveFullLengthStream(t, AudioQualityTier.STUDIO_320)
-            }
-            val lines = repository.fetchSyncedLyrics(t.title, t.artist, t.durationMs)
-            if (lines.isEmpty() || !lines.first().isSynced) {
-                stream.cancel()
-                _swipeLyrics.value = SwipeLyrics(t.id, loading = false)
-                return@launch
-            }
-            val start = com.example.domain.chorusStartMs(lines, t.durationMs)
-            val hook = lines.filter { it.timestampMs >= start }
-            _swipeLyrics.value = SwipeLyrics(t.id, hook, loading = true)
-            val resolved = stream.await()
-            val url = resolved.url
-            if (url != null) previews.playFull(t.id, url, resolved.requestHeaders, start)
-            _swipeLyrics.value = SwipeLyrics(t.id, if (url != null) lines else hook, synced = url != null, loading = false)
-        }
-    }
-
-    /** liked = null means mid: seen, no weight change. */
     fun queueSwipe(card: PreviewCard) = swipe(card, true, queue = true)
 
     fun swipe(card: PreviewCard, liked: Boolean?, queue: Boolean = false) {
         triggerHaptic()
         // A verdict after hearing more of the clip counts for more.
         val weight = (if (queue) 0.8f else 1f) * (0.7f + 0.6f * previews.state().first)
-        closeLyrics()
         val restore = model.checkpoint()
         val save = !queue && liked == true && glyphSettings.value.swipeRightAddsToLiked && card.track.id !in savedTrackIds.value
         undos.addLast(Undo(card, restore, save, queue))
@@ -2655,7 +2614,6 @@ class NothingChordViewModel(
         val u = undos.removeLastOrNull() ?: return
         triggerHaptic()
         u.restore()
-        closeLyrics()
         if (u.queued) _uiState.update { state ->
             val q = state.playQueue()
             val at = q.tracks.indices.firstOrNull { it > q.index && q.tracks[it].id == u.card.track.id }
@@ -2676,7 +2634,6 @@ class NothingChordViewModel(
     fun shuffleDeck() {
         triggerConfirmHaptic()
         deckJob?.cancel()
-        closeLyrics()
         previews.release()
         _deck.value = emptyList()
         loadDeck()
