@@ -375,8 +375,15 @@ class NothingMusicRepository(
                 val bearer = getValidSpotifyBearer()
                     ?: return@withContext Result.failure(IllegalStateException("Spotify not connected"))
 
-                val meJson = spotifyGetJson("https://api.spotify.com/v1/me", bearer)
-                    ?: return@withContext Result.failure(IllegalStateException("Unable to read Spotify profile"))
+                val (meCode, meBody) = try {
+                    httpClient.newCall(
+                        Request.Builder().url("https://api.spotify.com/v1/me").header("Authorization", bearer).build()
+                    ).execute().use { it.code to it.body?.string().orEmpty() }
+                } catch (e: java.io.IOException) { 0 to "" }
+                val meJson = (if (meCode == 200) runCatching { JSONObject(meBody) }.getOrNull() else null)
+                    ?: return@withContext Result.failure(
+                        IllegalStateException(com.example.domain.spotifyProfileError(meCode, meBody))
+                    )
 
                 val playlistsJson = spotifyGetJson("https://api.spotify.com/v1/me/playlists?limit=20", bearer)
                 val topTracksJson = spotifyGetJson("https://api.spotify.com/v1/me/top/tracks?limit=10&time_range=short_term", bearer)
@@ -830,6 +837,10 @@ class NothingMusicRepository(
                 fallbackTitleHint = playlist.seedQuery?.takeIf { it.isNotBlank() } ?: playlist.title
             ).getOrDefault(emptyList())
             if (spTracks.isNotEmpty()) return spTracks
+        }
+        // Private lists need the signed-in session.
+        if (playlist.id.startsWith("ytm_mine_") && playlist.preloadedTracks.isEmpty()) {
+            return com.example.data.remote.YtMusicAccount.tracks(playlist.id.removePrefix("ytm_mine_"))
         }
         return FullStreamEngine.fetchSuggestedPlaylistTracks(playlist, settings.audioQualityTier)
     }

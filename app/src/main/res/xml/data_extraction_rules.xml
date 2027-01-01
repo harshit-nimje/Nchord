@@ -3,11 +3,13 @@
     <cloud-backup>
         <!-- Exclude credential-bearing Preferences DataStore (Spotify OAuth + Last.fm / ListenBrainz tokens) -->
         <exclude domain="file" path="datastore/nothing_chord_prefs.preferences_pb" />
+        <exclude domain="sharedpref" path="ytm_session.xml" />
         <!-- Exclude large local offline audio vault files from cloud backup -->
         <exclude domain="file" path="nchord_offline_vault" />
     </cloud-backup>
     <device-transfer>
         <!-- Exclude OAuth & scrobbler session tokens during device-to-device transfer -->
         <exclude domain="file" path="datastore/nothing_chord_prefs.preferences_pb" />
+        <exclude domain="sharedpref" path="ytm_session.xml" />
     </device-transfer>
 </data-extraction-rules>

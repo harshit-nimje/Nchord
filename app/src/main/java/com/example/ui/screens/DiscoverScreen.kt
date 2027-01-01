@@ -1,5 +1,14 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.zIndex
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
+import androidx.compose.runtime.key
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.animation.core.LinearEasing
@@ -136,6 +145,8 @@ fun DiscoverScreen(
     onDeleteRecentTilePlaylist: (RecentGridTile) -> Unit = {},
     onRemoveCarouselPlaylistFromHome: (SuggestedPlaylist) -> Unit = {},
     onDeleteCarouselPlaylist: (SuggestedPlaylist) -> Unit = {},
+    crates: Map<String, SuggestedPlaylist> = emptyMap(),
+    onFillCrate: (SuggestedPlaylist) -> Unit = {},
     onOpenAlbumForTrack: (TrackItem) -> Unit,
     onPlayTrack: (TrackItem, List<TrackItem>) -> Unit,
     onToggleSave: (TrackItem) -> Unit,
@@ -532,6 +543,7 @@ fun DiscoverScreen(
         items(shelves.take(2), key = { "shelf_" + it.title }, contentType = { "playlist_carousel" }) { shelf ->
             SquarePlaylistCarouselSection(
                 title = shelf.title, tag = shelf.title, playlists = shelf.playlists,
+                    crates = crates, onFillCrate = onFillCrate,
                 onOpenPlaylist = onOpenCarouselPlaylist,
                 onManagePlaylist = { pl -> managedCarouselPlaylist = pl }
             )
@@ -543,6 +555,7 @@ fun DiscoverScreen(
                     title = stringResource(R.string.section_soundtrack),
                     tag = "NCHORD ENGINE",
                     playlists = nchordMixes,
+                    crates = crates, onFillCrate = onFillCrate,
                     onOpenPlaylist = onOpenCarouselPlaylist,
                     onManagePlaylist = { pl -> managedCarouselPlaylist = pl }
                 )
@@ -634,6 +647,7 @@ fun DiscoverScreen(
         items(shelves.drop(2), key = { "shelf_" + it.title }, contentType = { "playlist_carousel" }) { shelf ->
             SquarePlaylistCarouselSection(
                 title = shelf.title, tag = shelf.title, playlists = shelf.playlists,
+                    crates = crates, onFillCrate = onFillCrate,
                 onOpenPlaylist = onOpenCarouselPlaylist,
                 onManagePlaylist = { pl -> managedCarouselPlaylist = pl }
             )
@@ -809,15 +823,36 @@ private fun RecentCompactPlaylistTile(
     }
 }
 
-/** One card at a time: the outgoing one sinks back while the next slides over the top of it. */
+/**
+ * A stack seen from above: the current card is the peak and its neighbours tuck underneath on both
+ * sides. Loops forever and turns itself every four seconds unless a finger is on it.
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PickedForYouDeck(tracks: List<TrackItem>, card: @Composable (TrackItem) -> Unit) {
-    val pager = rememberPagerState { tracks.size }
+    val count = tracks.size
+    val loops = if (count > 1) 1000 else 1
+    val pager = key(count) { rememberPagerState(initialPage = count * (loops / 2)) { count * loops } }
+    val dragged by pager.interactionSource.collectIsDraggedAsState()
+    var byHand by remember { mutableStateOf(false) }
     val haptic = LocalHapticFeedback.current
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    val scrim = MaterialTheme.colorScheme.background
+
+    LaunchedEffect(dragged) { if (dragged) byHand = true }
     LaunchedEffect(pager.currentPage) {
-        if (pager.isScrollInProgress) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        if (byHand && pager.isScrollInProgress) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }
+    if (count > 1) {
+        LaunchedEffect(pager, pager.settledPage, dragged, lifecycle) {
+            if (!dragged) lifecycle.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                delay(4_000)
+                byHand = false
+                pager.animateScrollToPage(pager.settledPage + 1, animationSpec = tween(700, easing = FastOutSlowInEasing))
+            }
+        }
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
             text = stringResource(R.string.section_picked_for_you),
@@ -825,30 +860,42 @@ private fun PickedForYouDeck(tracks: List<TrackItem>, card: @Composable (TrackIt
             color = MaterialTheme.colorScheme.onBackground,
             modifier = Modifier.padding(horizontal = 20.dp)
         )
-        HorizontalPager(state = pager, contentPadding = PaddingValues(horizontal = 20.dp), pageSpacing = 12.dp) { page ->
+        HorizontalPager(
+            state = pager,
+            contentPadding = PaddingValues(horizontal = 44.dp),
+            beyondViewportPageCount = 2
+        ) { page ->
+            fun distance() = (page - pager.currentPage) - pager.currentPageOffsetFraction
             Box(
-                Modifier.graphicsLayer {
-                    // Positive once this page has been swiped past.
-                    val past = (pager.currentPage - page) + pager.currentPageOffsetFraction
-                    if (past > 0f) {
-                        val t = past.coerceAtMost(1f)
-                        translationX = t * (size.width + 12.dp.toPx())
-                        scaleX = 1f - 0.12f * t
+                Modifier
+                    .zIndex(-kotlin.math.abs(page - pager.currentPage).toFloat())
+                    .graphicsLayer {
+                        val d = distance()
+                        val a = kotlin.math.abs(d)
+                        val side = if (d < 0f) -1f else 1f
+                        // Resting spot relative to centre, as a share of card width.
+                        val rest = if (a <= 1f) 0.145f * a else 0.145f + 0.115f * (a - 1f)
+                        // Mid-turn the two cards part, so one rises through without popping.
+                        val part = if (a < 1f) 0.3f * kotlin.math.sin(a * Math.PI).toFloat() else 0f
+                        translationX = (side * (rest + part) - d) * size.width
+                        scaleX = 1f - 0.14f * a.coerceAtMost(2f)
                         scaleY = scaleX
-                        alpha = 1f - t
-                    } else {
-                        // The incoming card arrives slightly tilted and levels out as it lands.
-                        rotationZ = (-past).coerceAtMost(1f) * 4f
+                        alpha = (2.6f - a).coerceIn(0f, 1f)
                     }
-                }
-            ) { card(tracks[page]) }
+                    .drawWithContent {
+                        drawContent()
+                        val shade = 0.42f * kotlin.math.abs(distance()).coerceAtMost(1.6f)
+                        if (shade > 0f) drawRoundRect(scrim.copy(alpha = shade), cornerRadius = CornerRadius(12.dp.toPx()))
+                    }
+            ) { card(tracks[page % count]) }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally)) {
-            repeat(tracks.size) { i ->
+            val current = pager.currentPage % count.coerceAtLeast(1)
+            repeat(count) { i ->
                 Box(
-                    Modifier.size(width = if (i == pager.currentPage) 18.dp else 6.dp, height = 4.dp)
+                    Modifier.size(width = if (i == current) 18.dp else 6.dp, height = 4.dp)
                         .background(
-                            MaterialTheme.colorScheme.onBackground.copy(alpha = if (i == pager.currentPage) 1f else 0.25f),
+                            MaterialTheme.colorScheme.onBackground.copy(alpha = if (i == current) 1f else 0.25f),
                             CircleShape
                         )
                 )
@@ -892,7 +939,7 @@ private fun PickedForYouVinylCard(
                 .fillMaxWidth()
                 .height(148.dp)
                 .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.95f))
+                .background(MaterialTheme.colorScheme.surface)
                 .border(
                     width = 0.85.dp,
                     color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.11f),
@@ -1052,7 +1099,9 @@ private fun SquarePlaylistCarouselSection(
     tag: String,
     playlists: List<SuggestedPlaylist>,
     onOpenPlaylist: (SuggestedPlaylist) -> Unit,
-    onManagePlaylist: (SuggestedPlaylist) -> Unit
+    onManagePlaylist: (SuggestedPlaylist) -> Unit,
+    crates: Map<String, SuggestedPlaylist> = emptyMap(),
+    onFillCrate: (SuggestedPlaylist) -> Unit = {}
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         SectionShelfHeader(title = title)
@@ -1065,7 +1114,9 @@ private fun SquarePlaylistCarouselSection(
                 items = playlists,
                 key = { idx, pl -> "${tag}_${pl.id}_$idx" },
                 contentType = { _, _ -> "square_playlist_tile" }
-            ) { _, playlist ->
+            ) { _, original ->
+                val playlist = crates[original.id] ?: original
+                if (original.badge == "NCHORD") LaunchedEffect(original.id) { onFillCrate(original) }
                 SquareVinylPlaylistTile(
                     playlist = playlist,
                     onClick = { onOpenPlaylist(playlist) },

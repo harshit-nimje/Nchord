@@ -1,5 +1,12 @@
 package com.example.ui
 
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.graphics.vector.rememberVectorPainter
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Animatable
@@ -1181,17 +1188,21 @@ private fun FrostedGlassDock(
     val itemSize = 48.dp
     val itemSpacing = 4.dp
 
-    // The puck glides along the dock while lifting toward the viewer, then settles on landing.
+    // Only the puck moves: it slides on a spring and shrinks while in flight.
     val position = remember { Animatable(activeIndex.toFloat()) }
-    val lift = remember { Animatable(0f) }
+    val squeeze = remember { Animatable(0f) }
     LaunchedEffect(activeIndex) {
-        if (position.value == activeIndex.toFloat()) {
-            lift.animateTo(0f)
-            return@LaunchedEffect
+        if (position.value != activeIndex.toFloat()) {
+            // The new page composes on the first frames; starting after them avoids a visible jump.
+            withFrameNanos { }
+            withFrameNanos { }
+            launch {
+                squeeze.animateTo(1f, tween(150, easing = FastOutSlowInEasing))
+                squeeze.animateTo(0f, spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow))
+            }
+            position.animateTo(activeIndex.toFloat(), spring(dampingRatio = 0.82f, stiffness = 340f))
         }
-        launch { position.animateTo(activeIndex.toFloat(), tween(520, easing = FastOutSlowInEasing)) }
-        lift.animateTo(1f, tween(220, easing = FastOutSlowInEasing))
-        lift.animateTo(0f, tween(340, easing = FastOutSlowInEasing))
+        squeeze.animateTo(0f)
     }
 
     val activePillColor = if (isDark) Color.White else Color(0xFF0A0A0C)
@@ -1206,8 +1217,7 @@ private fun FrostedGlassDock(
                 modifier = Modifier
                     .graphicsLayer {
                         translationX = position.value * (itemSize + itemSpacing).toPx()
-                        translationY = -3.dp.toPx() * lift.value
-                        scaleX = 1f + 0.18f * lift.value
+                        scaleX = 1f - 0.28f * squeeze.value
                         scaleY = scaleX
                     }
                     .size(itemSize)
@@ -1221,11 +1231,8 @@ private fun FrostedGlassDock(
             ) {
                 DOCK_ITEMS.forEachIndexed { index, spec ->
                     val selected = activeTab == spec.tab
-                    // 1 when the puck is right under this icon, so the tint follows the puck exactly.
-                    val under = (1f - kotlin.math.abs(position.value - index)).coerceIn(0f, 1f)
-                    val iconTint = androidx.compose.ui.graphics.lerp(
-                        MaterialTheme.colorScheme.onSurface.copy(alpha = 0.80f), activeIconColor, under
-                    )
+                    val idleTint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.80f)
+                    val painter = rememberVectorPainter(if (selected) spec.activeIcon else spec.inactiveIcon)
 
                     Box(
                         modifier = Modifier
@@ -1234,23 +1241,21 @@ private fun FrostedGlassDock(
                             .clip(CircleShape)
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
-                                indication = ripple(bounded = true),
+                                indication = null,
                                 onClick = { onSelectTab(spec.tab) }
                             )
                             .testTag(spec.testTag),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(
-                            imageVector = if (selected) spec.activeIcon else spec.inactiveIcon,
-                            contentDescription = spec.contentDesc,
-                            tint = iconTint,
-                            modifier = Modifier
+                        // Tint is read at draw time, so the puck's travel never recomposes the dock.
+                        Spacer(
+                            Modifier
                                 .size(spec.iconSize)
-                                .graphicsLayer {
-                                    val grow = 1f + 0.18f * lift.value * under
-                                    scaleX = grow
-                                    scaleY = grow
-                                    translationY = -3.dp.toPx() * lift.value * under
+                                .semantics { contentDescription = spec.contentDesc }
+                                .drawBehind {
+                                    val under = (1f - kotlin.math.abs(position.value - index)).coerceIn(0f, 1f)
+                                    val tint = androidx.compose.ui.graphics.lerp(idleTint, activeIconColor, under)
+                                    with(painter) { draw(size, colorFilter = ColorFilter.tint(tint)) }
                                 }
                         )
                     }
@@ -1321,6 +1326,8 @@ private fun AnimatedTabContent(
                 onRemoveRecentTileFromHome = { viewModel.removeRecentTileFromHome(it) },
                 onDeleteRecentTilePlaylist = { viewModel.deleteRecentTilePlaylist(it) },
                 onRemoveCarouselPlaylistFromHome = { viewModel.removeCarouselPlaylistFromHome(it) },
+                crates = viewModel.crates.collectAsState().value,
+                onFillCrate = { viewModel.fillCrate(it) },
                 onDeleteCarouselPlaylist = { viewModel.deleteCarouselPlaylistCompletely(it) },
                 onOpenAlbumForTrack = { viewModel.openAlbumForTrack(it) },
                 onPlayTrack = { track, list -> viewModel.playTrackFromContext(track, list) },

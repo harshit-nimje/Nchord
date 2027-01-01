@@ -1,5 +1,13 @@
 package com.example.ui.components
 
+import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import coil.compose.AsyncImage
+import com.example.data.remote.YtMusicAccount
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Arrangement
@@ -32,9 +40,35 @@ fun GoogleAccountCard() {
     LaunchedEffect(Unit) { id = GoogleAccount.clientId }
     fun open(url: String) = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
 
+    LaunchedEffect(Unit) { YtMusicAccount.init(context) }
+    val profile by YtMusicAccount.profile.collectAsState()
+    var signingIn by remember { mutableStateOf(false) }
+    var backup by remember { mutableStateOf(GoogleAccount.signedIn) }
+    if (signingIn) YtMusicSignInDialog { signingIn = false }
+
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val me = profile
+        if (me == null) {
+            Text(
+                "Sign in to YouTube Music with Google to bring in your likes and playlists.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Button({ signingIn = true }) { Text("Sign in with Google") }
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AsyncImage(me.avatarUrl, null, Modifier.size(40.dp).clip(CircleShape))
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text(me.name, style = MaterialTheme.typography.titleMedium)
+                    Text(me.handle, style = MaterialTheme.typography.bodySmall)
+                }
+                TextButton({ YtMusicAccount.signOut() }) { Text("Sign out") }
+            }
+        }
+        TextButton({ backup = !backup }) { Text(if (backup) "Hide cloud backup" else "Cloud backup") }
+        if (backup) {
         Text(
-            "Sign in with YouTube to seed your mixes from your likes and carry your library to any phone.",
+            "Backs your library up to Google Drive. Needs your own OAuth client ID.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -49,10 +83,11 @@ fun GoogleAccountCard() {
                 label = { Text("Google OAuth client ID") }, modifier = Modifier.fillMaxWidth()
             )
             Row {
-                TextButton({ GoogleAccount.signIn(context, id) }) { Text("Sign in with YouTube") }
+                TextButton({ GoogleAccount.signIn(context, id) }) { Text("Turn on backup") }
                 TextButton({ open("https://accounts.google.com/signup") }) { Text("Create account") }
             }
         }
         if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall)
+        }
     }
 }

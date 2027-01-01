@@ -1,5 +1,6 @@
 package com.example.ui
 
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.awaitAll
 import com.example.data.remote.PreviewCard
 import com.example.data.remote.PreviewApi
@@ -52,6 +53,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -203,6 +205,65 @@ class NothingChordViewModel(
         initialValue = com.example.domain.UserTasteProfile()
     )
 
+    /** Signing in to YouTube Music brings its likes and playlists to Home and seeds the mixes. */
+    private fun watchYtMusicAccount() = viewModelScope.launch {
+        com.example.data.remote.YtMusicAccount.profile.collectLatest { me ->
+            val mine = if (me == null) emptyList() else {
+                val liked = com.example.data.remote.YtMusicAccount.tracks("VLLM")
+                val artists = liked.map { it.artist }.filter { it.isNotBlank() }
+                    .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.take(8).map { it.key }
+                if (artists.isNotEmpty()) repository.setFavoriteArtists(
+                    (repository.glyphSettingsFlow.first().favoriteArtists + artists).distinct()
+                )
+                val likes = liked.firstOrNull()?.let {
+                    SuggestedPlaylist(
+                        id = "ytm_mine_VLLM", title = "Liked on YouTube Music", subtitle = me.name,
+                        badge = "YTM", artworkUrl = it.artworkUrl, trackCount = liked.size,
+                        preloadedTracks = liked, isYoutubePlaylist = true
+                    )
+                }
+                listOfNotNull(likes) + com.example.data.remote.YtMusicAccount.playlists()
+            }
+            _uiState.update { it.copy(ytmSessionPlaylists = mine) }
+        }
+    }
+
+    // ---- Nchord crates ----
+    private val _crates = MutableStateFlow<Map<String, SuggestedPlaylist>>(emptyMap())
+    val crates: StateFlow<Map<String, SuggestedPlaylist>> = _crates.asStateFlow()
+    private val crateStamps = HashMap<String, Int>()
+    private val crateGate = kotlinx.coroutines.sync.Semaphore(3)
+
+    /** Builds a shelf tile's songs and cover once it is on screen; redone after 15 more swipes. */
+    fun fillCrate(crate: SuggestedPlaylist) {
+        val model = com.example.domain.SwipeModel.shared
+        val stamp = synchronized(model) { model.seen.size } / 15
+        if (crateStamps[crate.id] == stamp) return
+        crateStamps[crate.id] = stamp
+        viewModelScope.launch {
+            crateGate.withPermit {
+                suspend fun search(q: String, n: Int) = repository.searchStreamingCatalog(q, limit = n).getOrDefault(emptyList())
+                val profile = userTasteProfile.value
+                val themed = crate.preloadedTracks.ifEmpty { search(crate.seedQuery ?: crate.title, 20) }
+                val artists = com.example.domain.CrateMixer.artistsFor(crate.title, profile.topAffinityArtists)
+                val yours = artists.flatMap { search(it, 6) }
+                val taken = _crates.value.filterKeys { it != crate.id }.values.map { it.artworkUrl }.toSet()
+                val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+                val tracks = withContext(Dispatchers.Default) {
+                    com.example.domain.CrateMixer.mix(themed, yours, model, profile, hour, taken)
+                }
+                if (tracks.isEmpty()) crateStamps.remove(crate.id)
+                else _crates.update {
+                    it + (crate.id to crate.copy(
+                        artworkUrl = tracks.first().artworkUrl,
+                        trackCount = tracks.size,
+                        preloadedTracks = tracks
+                    ))
+                }
+            }
+        }
+    }
+
     private val _remoteScrobblerMeta = MutableStateFlow(ScrobblerConfigAndState())
 
     val scrobblerState: StateFlow<ScrobblerConfigAndState> = combine(
@@ -328,6 +389,8 @@ class NothingChordViewModel(
 
     init {
         com.example.data.local.SwipeStore.attach(appContext)
+        com.example.data.remote.YtMusicAccount.init(appContext)
+        watchYtMusicAccount()
         audioEngine.onTrackEnded = { handleTrackCompleted() }
         audioEngine.onSkipPrevious = { skipPrevious() }
         audioEngine.onSkipNext = { skipNext() }
@@ -1102,7 +1165,7 @@ class NothingChordViewModel(
                     openArtistPage(tile.title, fallbackArtwork = tile.artworkUrl)
                     return
                 }
-                val all = _uiState.value.suggestedPlaylists +
+                val all = _crates.value.values + _uiState.value.suggestedPlaylists +
                     _uiState.value.spotifyCratePlaylists +
                     _uiState.value.ytmSessionPlaylists +
                     _uiState.value.vinylPressingPlaylists +

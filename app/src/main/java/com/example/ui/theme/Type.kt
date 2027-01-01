@@ -42,6 +42,12 @@ val MonoFontFamily = FontFamily(
 
 val GroteskFontFamily = FontFamily(Font(R.font.space_grotesk))
 
+// Editorial serif, set large against the dot matrix and the mono labels.
+val SerifFontFamily = FontFamily(
+    Font(R.font.instrument_serif, FontWeight.Normal),
+    Font(R.font.instrument_serif_italic, FontWeight.Normal, androidx.compose.ui.text.font.FontStyle.Italic)
+)
+
 // Geist — the app's normal face. The dot-matrix face (NdotFontFamily) stays for numerals.
 val SoftEase = androidx.compose.animation.core.CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 

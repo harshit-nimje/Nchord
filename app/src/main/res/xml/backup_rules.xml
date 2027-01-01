@@ -2,6 +2,7 @@
 <full-backup-content>
     <!-- Exclude credential-bearing Preferences DataStore (Spotify OAuth + Last.fm / ListenBrainz tokens) -->
     <exclude domain="file" path="datastore/nothing_chord_prefs.preferences_pb" />
+    <exclude domain="sharedpref" path="ytm_session.xml" />
     <!-- Exclude large local offline audio vault files from cloud backup -->
     <exclude domain="file" path="nchord_offline_vault" />
 </full-backup-content>

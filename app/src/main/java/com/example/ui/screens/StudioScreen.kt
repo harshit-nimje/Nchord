@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.style.LineHeightStyle
+import com.example.ui.theme.MonoFontFamily
+import com.example.ui.theme.SerifFontFamily
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.foundation.lazy.items
 import kotlin.math.abs
@@ -51,16 +56,33 @@ import kotlinx.coroutines.delay
 
 private val Red = Color(0xFFD71921)
 
+private val Eyebrow = TextStyle(fontFamily = MonoFontFamily, fontSize = 11.sp, letterSpacing = 2.sp)
+private val Caption = TextStyle(fontFamily = MonoFontFamily, fontSize = 11.sp, lineHeight = 16.sp)
+private val Serif = TextStyle(fontFamily = SerifFontFamily, fontSize = 28.sp, lineHeight = 32.sp)
+
+/** Dot-matrix numerals, trimmed so the face's tall line box adds no dead space. */
+private fun dots(size: Int) = TextStyle(
+    fontFamily = NdotFontFamily, fontSize = size.sp, lineHeight = size.sp,
+    platformStyle = PlatformTextStyle(includeFontPadding = false),
+    lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both)
+)
+
 @Composable
-private fun Pill(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun Pill(
+    label: String, selected: Boolean, modifier: Modifier = Modifier,
+    content: Color = MaterialTheme.colorScheme.onBackground, onClick: () -> Unit
+) {
     val ink = MaterialTheme.colorScheme.onBackground
-    Text(
-        label,
-        color = if (selected) MaterialTheme.colorScheme.background else ink,
-        fontSize = 13.sp,
-        modifier = Modifier.clip(CircleShape).background(if (selected) ink else ink.copy(alpha = 0.06f))
-            .clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp)
-    )
+    Box(
+        modifier.height(40.dp).clip(CircleShape).background(if (selected) ink else Color.Transparent)
+            .clickable(onClick = onClick),
+        Alignment.Center
+    ) {
+        Text(
+            label.uppercase(), style = Caption, maxLines = 1,
+            color = if (selected) MaterialTheme.colorScheme.background else content
+        )
+    }
 }
 
 @Composable
@@ -134,28 +156,42 @@ fun StudioScreen(
     val artists = stats.artists
 
     @Composable
-    fun Panel(title: String, body: @Composable ColumnScope.() -> Unit) =
+    fun Panel(title: String, headline: String, body: @Composable ColumnScope.() -> Unit) =
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(ink.copy(alpha = 0.05f)).padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(ink.copy(alpha = 0.06f)).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            Text(title, fontFamily = GeistFontFamily, fontSize = 17.sp, color = ink)
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(6.dp).background(Red, CircleShape))
+                    Text(title.uppercase(), Modifier.padding(start = 8.dp), style = Eyebrow, color = muted)
+                }
+                Text(headline, style = Serif, color = ink)
+            }
             body()
         }
 
     @Composable
-    fun Bar(label: String, value: String, fraction: Float, color: Color, onClick: () -> Unit = {}) =
-        Column(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
-            Row {
-                Text(label, color = ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                Text(value, color = muted)
-            }
-            Canvas(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp).height(4.dp)) {
-                val y = size.height / 2
-                val stroke = size.height
-                fun line(end: Float, c: Color) = drawLine(c, Offset(y, y), Offset(end, y), stroke, StrokeCap.Round)
-                line(size.width - y, muted.copy(alpha = 0.18f))
-                if (fraction * grow > 0f) line((size.width * fraction * grow).coerceIn(y, size.width - y), color)
+    fun Bar(label: String, value: String, fraction: Float, color: Color, rank: Int? = null, onClick: () -> Unit = {}) =
+        Row(Modifier.fillMaxWidth().clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
+            if (rank != null) Text(
+                "$rank", Modifier.width(32.dp), style = Serif, fontStyle = FontStyle.Italic,
+                color = if (rank == 1) Red else muted
+            )
+            Column(Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        label, Modifier.weight(1f).padding(end = 12.dp), color = ink, fontFamily = GeistFontFamily,
+                        fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                    )
+                    Text(value, style = Caption, color = muted)
+                }
+                Canvas(Modifier.fillMaxWidth().padding(top = 8.dp).height(3.dp)) {
+                    val y = size.height / 2
+                    fun line(end: Float, c: Color) = drawLine(c, Offset(y, y), Offset(end, y), size.height, StrokeCap.Round)
+                    line(size.width - y, muted.copy(alpha = 0.18f))
+                    if (fraction * grow > 0f) line((size.width * fraction * grow).coerceIn(y, size.width - y), color)
+                }
             }
         }
 
@@ -165,43 +201,47 @@ fun StudioScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth().clip(CircleShape).background(ink.copy(alpha = 0.06f)).padding(4.dp)) {
                     listOf("Week", "30 days", "Year", "All time").forEachIndexed { i, label ->
-                        Pill(label, month == null && range == i) { range = i; month = null }
+                        Pill(label, month == null && range == i, Modifier.weight(1f)) { range = i; month = null }
                     }
                 }
                 Text(
-                    stats.first?.let { "${date(it, "d MMM yyyy, HH:mm")}  to  ${date(stats.last!!, "d MMM yyyy, HH:mm")}" }
+                    stats.first?.let { "${date(it, "d MMM yyyy")}  →  ${date(stats.last!!, "d MMM yyyy")}" }
                         ?: "Nothing played in this range yet",
-                    color = muted, fontSize = 12.sp
+                    Modifier.padding(horizontal = 8.dp), style = Caption, color = muted
                 )
             }
         }
         item {
             Column(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Red).padding(22.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Red).padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(rangeName, color = Color.White, fontSize = 14.sp)
-                Text("${stats.ms / 60_000}", fontFamily = NdotFontFamily, fontSize = 72.sp, color = Color.White)
-                Text("minutes with music", color = Color.White, fontSize = 18.sp)
-                if (stats.plays > 0) Text(
-                    "That is ${spoken(stats.ms)} across ${stats.activeDays} ${if (stats.activeDays == 1) "day" else "days"}.",
-                    color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp
-                )
-                TextButton(
-                    onClick = {
-                        runCatching { StudioShareCard.share(context, rangeName, stats) }
+                Text(rangeName.uppercase(), style = Eyebrow, color = Color.White)
+                val minutes = "${stats.ms / 60_000}"
+                Column {
+                    Text(
+                        minutes, color = Color.White, maxLines = 1,
+                        style = dots(if (minutes.length > 5) 56 else if (minutes.length > 4) 72 else 96)
+                    )
+                    Text("minutes with music", style = Serif, fontStyle = FontStyle.Italic, color = Color.White)
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (stats.plays > 0) "${spoken(stats.ms)} across ${stats.activeDays} ${if (stats.activeDays == 1) "day" else "days"}" else "",
+                        Modifier.weight(1f).padding(end = 12.dp), style = Caption, color = Color.White.copy(alpha = 0.85f)
+                    )
+                    Pill("Share", false, Modifier.width(88.dp).background(Color.Black.copy(alpha = 0.22f), CircleShape), content = Color.White) {
+                        if (stats.plays > 0) runCatching { StudioShareCard.share(context, rangeName, stats) }
                             .onFailure { android.widget.Toast.makeText(context, "Could not make the image", android.widget.Toast.LENGTH_SHORT).show() }
-                    },
-                    enabled = stats.plays > 0,
-                    colors = ButtonDefaults.textButtonColors(containerColor = Color.White, contentColor = Color.Black)
-                ) { Text("Share as image") }
+                    }
+                }
             }
         }
         if (months.isNotEmpty()) item {
-            Panel("Month by month") {
+            Panel("Month by month", "How it added up") {
                 val max = months.maxOf { it.second }.coerceAtLeast(1)
                 months.take(12).forEach { (start, ms) ->
                     Bar(date(start, "MMMM yyyy"), spoken(ms), ms.toFloat() / max, if (month == start) Red else ink) {
@@ -211,7 +251,7 @@ fun StudioScreen(
             }
         }
         if (stats.plays > 0) item {
-            Panel("In your words") {
+            Panel("In your words", "The short version") {
                 val weekday = stats.favouriteWeekday?.let { java.text.DateFormatSymbols.getInstance().weekdays[it] }
                 val peak = stats.hours.indices.maxByOrNull { stats.hours[it] } ?: 0
                 val persona = when (peak) {
@@ -227,11 +267,17 @@ fun StudioScreen(
                     "Your longest sitting ran ${spoken(stats.longestSittingMs)}.",
                     if (stats.bestStreak > 1) "Best run: ${stats.bestStreak} days in a row." else null,
                     if (month != null || range < 3) "You met ${stats.newArtists} new ${if (stats.newArtists == 1) "artist" else "artists"}." else null
-                ).forEach { Text(it, color = ink, fontSize = 15.sp) }
+                ).forEachIndexed { i, line ->
+                    if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(ink.copy(alpha = 0.08f)))
+                    Text(
+                        line, style = Serif.copy(fontSize = 20.sp, lineHeight = 25.sp),
+                        fontStyle = if (i == 0) FontStyle.Italic else FontStyle.Normal, color = ink
+                    )
+                }
             }
         }
         item {
-            Panel("Who you played") {
+            Panel("Artists", "Who you played") {
                 Box(Modifier.fillMaxWidth().height(220.dp), Alignment.Center) {
                     Canvas(Modifier.size(210.dp)) {
                         val total = stats.ms.coerceAtLeast(1)
@@ -245,19 +291,19 @@ fun StudioScreen(
                         }
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("${stats.artistCount}", fontFamily = NdotFontFamily, fontSize = 40.sp, color = ink)
-                        Text("artists", color = muted)
+                        Text("${stats.artistCount}", style = dots(48), color = ink)
+                        Text("ARTISTS", style = Eyebrow, color = muted)
                     }
                 }
                 val max = artists.maxOfOrNull { it.ms }?.coerceAtLeast(1) ?: 1
-                artists.forEachIndexed { i, a -> Bar(a.label, "${spoken(a.ms)} · ${a.plays}×", a.ms.toFloat() / max, shades[i]) { onOpenArtist(a.key) } }
+                artists.forEachIndexed { i, a -> Bar(a.label, "${spoken(a.ms)} · ${a.plays}×", a.ms.toFloat() / max, shades[i], i + 1) { onOpenArtist(a.key) } }
             }
         }
         if (stats.tracks.isNotEmpty()) item {
-            Panel("On repeat") {
+            Panel("Songs", "On repeat") {
                 val max = stats.tracks.maxOf { it.ms }.coerceAtLeast(1)
                 stats.tracks.forEachIndexed { i, t ->
-                    Bar(t.label, "${t.plays} plays", t.ms.toFloat() / max, shades[i]) {
+                    Bar(t.label, "${t.plays} plays", t.ms.toFloat() / max, shades[i], i + 1) {
                         history.firstOrNull { it.trackId == t.key }?.let { s ->
                             onPlayTopTrack(
                                 TrackItem(
@@ -272,7 +318,7 @@ fun StudioScreen(
             }
         }
         item {
-            Panel("Your 24 hours") {
+            Panel("Your 24 hours", "When you listen") {
                 val max = stats.hours.maxOrNull()?.coerceAtLeast(1) ?: 1
                 Canvas(
                     Modifier.fillMaxWidth().height(240.dp).pointerInput(Unit) {
@@ -288,11 +334,14 @@ fun StudioScreen(
                         drawArc(if (h == hour) Red else ink.copy(alpha = 0.55f), h * 15f - 90f + 1f, 13f, true, center - Offset(len, len), androidx.compose.ui.geometry.Size(len * 2, len * 2))
                     }
                 }
-                Text("%02d:00 · %d plays".format(hour, stats.hours.getOrElse(hour) { 0 }), color = muted)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("%02d:00".format(hour), style = dots(32), color = ink)
+                    Text("${stats.hours.getOrElse(hour) { 0 }} plays", Modifier.padding(start = 12.dp), style = Caption, color = muted)
+                }
             }
         }
         item {
-            Panel("Listening shape · all time") {
+            Panel("All time", "Listening shape") {
                 val traits = listOf(
                     "Night" to snapshot.nightSharePercent, "Replay" to snapshot.replayLoyaltyPercent,
                     "Immersion" to snapshot.immersionScorePercent, "Offline" to snapshot.vaultAutonomyPercent,
@@ -317,23 +366,23 @@ fun StudioScreen(
             }
         }
         item {
-            Panel("Spotify · " + mapOf("short_term" to "last 4 weeks", "medium_term" to "last 6 months", "long_term" to "about a year")[spotifyRange]) {
+            Panel("Spotify · " + mapOf("short_term" to "last 4 weeks", "medium_term" to "last 6 months", "long_term" to "about a year")[spotifyRange], "Over on Spotify") {
                 val sp = live
                 Text(
                     if (sp == null) (if (loaded) "Connect Spotify to see live stats" else "Loading…") else sp.nowPlaying ?: "Nothing playing right now",
-                    color = muted, modifier = Modifier.clickable { refresh++ }
+                    style = Caption, color = muted, modifier = Modifier.clickable { refresh++ }
                 )
                 if (sp != null) listOf("Top artists" to sp.topArtists, "Top tracks" to sp.topTracks).forEach { (name, rows) ->
-                    Text(name, color = ink)
-                    rows.forEachIndexed { i, row -> Bar(row, "#${i + 1}", 1f - i * 0.18f, shades[i.coerceAtMost(4)]) }
+                    Text(name.uppercase(), style = Eyebrow, color = ink)
+                    rows.forEachIndexed { i, row -> Bar(row, "", 1f - i * 0.18f, shades[i.coerceAtMost(4)], i + 1) }
                 }
             }
         }
         item {
-            Row(Modifier.fillMaxWidth(), Arrangement.SpaceEvenly) {
-                TextButton(onOpenEqualizer) { Text("Equalizer", color = ink) }
-                TextButton({ sheet = true }) { Text("Scrobblers", color = ink) }
-                TextButton(onSyncScrobblerNow) { Text("Sync", color = Red) }
+            Row(Modifier.fillMaxWidth().clip(CircleShape).background(ink.copy(alpha = 0.06f)).padding(4.dp)) {
+                Pill("Equalizer", false, Modifier.weight(1f), onClick = onOpenEqualizer)
+                Pill("Scrobblers", false, Modifier.weight(1f)) { sheet = true }
+                Pill("Sync", false, Modifier.weight(1f), content = Red, onClick = onSyncScrobblerNow)
             }
         }
     }
