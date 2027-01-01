@@ -35,6 +35,14 @@ object AudioDsp {
             loudness.loudness.track(if (loudnessEnabled) value else null, null)
         }
 
+    // Declared before `chain`: the object's initialisers run top to bottom and
+    // configure() reads these, so they must already hold their defaults.
+    @Volatile private var eqEnabled: Boolean = false
+    @Volatile private var bands: List<Float> = List(EqLayout.MANUAL_COUNT) { 0f }
+    @Volatile private var balance: Float = 0f
+    @Volatile private var spatialEnabled: Boolean = false
+    @Volatile private var loudnessEnabled: Boolean = false
+
     class Chain {
         val equalizer = EqualizerProcessor()
         val spatial = SpatialAudioProcessor()
@@ -60,12 +68,6 @@ object AudioDsp {
         c.loudness.loudness.gainFor = { id -> if (loudnessEnabled) LoudnessMeter.gainFor(id) else 1f }
         c.loudness.loudness.track(if (loudnessEnabled) currentTrackId else null, null)
     }
-
-    @Volatile private var eqEnabled: Boolean = false
-    @Volatile private var bands: List<Float> = List(EqLayout.MANUAL_COUNT) { 0f }
-    @Volatile private var balance: Float = 0f
-    @Volatile private var spatialEnabled: Boolean = false
-    @Volatile private var loudnessEnabled: Boolean = false
 
     val eqEnabledNow: Boolean get() = eqEnabled
     val spatialEnabledNow: Boolean get() = spatialEnabled
