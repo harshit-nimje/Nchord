@@ -832,17 +832,77 @@ object FullStreamEngine {
         return null
     }
 
-    /** User's own add-on link and the built-in FLAC source, raced. */
+    /** User's own add-on link and the built-in FLAC sources, raced. */
     suspend fun findLossless(track: TrackItem): ResolvedStreamResult? {
-        val addon = resolveScope.async {
-            PlaybackSources.lossless("${primaryArtistOf(track.artist)} ${stripEditionNoise(track.title)}", track.durationMs)
-        }
-        val builtIn = resolveScope.async {
-            runCatching {
+        val title = stripEditionNoise(track.title)
+        val artist = primaryArtistOf(track.artist)
+        val addon = if (PlaybackSources.useAddon && PlaybackSources.addonInstalled) resolveScope.async {
+            PlaybackSources.lossless("$artist $title", track.durationMs, title, artist)
+        } else null
+        // A source that just failed sits out its cooldown instead of costing every song a probe.
+        val builtIn = if (PlaybackSources.builtInUsable()) resolveScope.async {
+            val hit = runCatching {
                 probeDabStudioCatalogStream(track.title, track.artist, track.album, track.durationMs)
+                    ?: probeInstableStream(track)
             }.getOrNull()
+            // Consecutive misses (a dead source, or a catalogue that has none of these songs)
+            // put the built-in probe in cooldown so the next songs do not pay for it.
+            PlaybackSources.noteBuiltIn(hit != null)
+            hit
+        } else null
+        val jobs = listOfNotNull(addon, builtIn)
+        if (jobs.isEmpty()) return null
+        return withTimeoutOrNull(9_000L) { firstPlayable(*jobs.toTypedArray())?.first }
+    }
+
+    private const val INSTABLE_BASE = "https://instable.arcod.xyz"
+
+    /**
+     * Anonymous Qobuz mirror — the same upstream as the Echo add-on's /f route:
+     * search, then a signed stream URL, then the file's own STREAMINFO decides if it is FLAC.
+     */
+    private fun probeInstableStream(track: TrackItem): ResolvedStreamResult? {
+        val q = URLEncoder.encode("${primaryArtistOf(track.artist)} ${stripEditionNoise(track.title)}".trim(), "UTF-8")
+        val searchReq = Request.Builder()
+            .url("$INSTABLE_BASE/api/search?q=$q")
+            .header("Accept", "application/json")
+            .build()
+        var bestId: String? = null
+        var bestScore = Int.MIN_VALUE
+        NetworkModule.losslessProbeClient.newCall(searchReq).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            val root = JSONObject(resp.body?.string().orEmpty())
+            val items = root.optJSONObject("data")?.optJSONObject("tracks")?.optJSONArray("items") ?: return null
+            for (i in 0 until minOf(items.length(), 8)) {
+                val item = items.optJSONObject(i) ?: continue
+                val id = item.opt("id")?.toString()?.trim().orEmpty()
+                val title = item.optString("title")
+                if (id.isBlank() || title.isBlank()) continue
+                val score = scoreCanonicalTrackCandidate(
+                    candidateTitle = title,
+                    candidateArtist = item.optJSONObject("performer")?.optString("name").orEmpty(),
+                    candidateAlbum = item.optJSONObject("album")?.optString("title").orEmpty(),
+                    candidateDurationMs = item.optLong("duration", 0L) * 1000L,
+                    isYoutubeUgc = false,
+                    targetTitle = track.title,
+                    targetArtist = track.artist,
+                    targetAlbum = track.album,
+                    targetDurationMs = track.durationMs
+                )
+                if (score > bestScore) { bestScore = score; bestId = id }
+            }
         }
-        return withTimeoutOrNull(9_000L) { firstPlayable(addon, builtIn)?.first }
+        val id = bestId ?: return null
+        if (bestScore < 45) return null
+        val streamReq = Request.Builder()
+            .url("$INSTABLE_BASE/api/player/stream/${URLEncoder.encode(id, "UTF-8")}?quality=27")
+            .header("Accept", "application/json")
+            .build()
+        val streamUrl = NetworkModule.losslessProbeClient.newCall(streamReq).execute().use { resp ->
+            if (!resp.isSuccessful) return null
+            JSONObject(resp.body?.string().orEmpty()).optString("url").takeIf { it.startsWith("http") }
+        } ?: return null
+        return PlaybackSources.measureFlac(streamUrl, track.durationMs, "FLAC Lossless")
     }
 
     fun cacheStream(trackId: String, tier: AudioQualityTier, result: ResolvedStreamResult) {

@@ -221,9 +221,14 @@ fun SourcesAndGlyphScreen(
                             }
                             val context = androidx.compose.ui.platform.LocalContext.current
                             val output = com.example.audio.OutputCapability.current(context)
-                            if (settings.audioQualityTier == AudioQualityTier.LOSSLESS_LDAC && !output.lossless) {
+                            if (settings.audioQualityTier == AudioQualityTier.LOSSLESS_LDAC) {
+                                val note = if (!output.lossless) {
+                                    "${output.label} can't carry more than 320 kbps — lossless is skipped until the output changes"
+                                } else {
+                                    com.example.data.remote.PlaybackSources.losslessStatus()
+                                }
                                 Text(
-                                    text = "${output.label} can't carry more than 320 kbps — lossless is skipped until the output changes",
+                                    text = note,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

@@ -80,6 +80,27 @@ fun AdvancedSources(relay: String, onSaveRelay: (String) -> Unit) {
                     }
                 }, enabled = input.isNotBlank())
                 if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall, color = muted)
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Lossless extension", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onBackground)
+                        Text(
+                            "Echo Music's free add-on — deploy it, then paste the URL above. Works with NChord as-is.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = muted
+                        )
+                    }
+                    SettingsButton("Open", {
+                        runCatching {
+                            ctx.startActivity(
+                                android.content.Intent(
+                                    android.content.Intent.ACTION_VIEW,
+                                    android.net.Uri.parse("https://lossless.echomusic.fun")
+                                ).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        }
+                    })
+                }
                 OutlinedTextField(relayDraft, { relayDraft = it }, Modifier.fillMaxWidth(), label = { Text("Piped relay") }, singleLine = true, shape = RoundedCornerShape(14.dp))
                 SettingsButton("Save relay", { onSaveRelay(relayDraft) }, enabled = relayDraft.isNotBlank() && relayDraft != relay)
             }

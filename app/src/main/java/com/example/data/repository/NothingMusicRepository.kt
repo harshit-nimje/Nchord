@@ -73,6 +73,11 @@ class NothingMusicRepository(
             if (context != null && !com.example.audio.OutputCapability.losslessWorthIt(context)) {
                 return com.example.data.model.AudioQualityTier.STUDIO_320
             }
+            // No add-on and the built-in source is in its failure cooldown: do not spend a probe
+            // (or the 600 ms grace) on every song. 320k AAC until a source is back.
+            if (!com.example.data.remote.PlaybackSources.losslessAvailable()) {
+                return com.example.data.model.AudioQualityTier.STUDIO_320
+            }
         }
         return chosen
     }
