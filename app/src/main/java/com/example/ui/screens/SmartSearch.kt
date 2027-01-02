@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Search
+import com.example.ui.components.FrostedGlassCapsule
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.animation.core.Animatable
@@ -40,6 +44,7 @@ private val Red = Color(0xFFE10600)
 /** Held outside composition so a crate survives tab switches. */
 object SmartSearch {
     var on by mutableStateOf(false)
+    var visible by mutableStateOf(false)
     var wave by mutableStateOf(false)
     var text by mutableStateOf("")
     var busy by mutableStateOf(false)
@@ -50,29 +55,53 @@ object SmartSearch {
     var vote by mutableStateOf<Boolean?>(null)
 }
 
+private fun plain(s: String) = foldText(s).lowercase().filter { it.isLetterOrDigit() }
+private fun near(a: String, b: String) = plain(a).let { x -> plain(b).let { y -> x.isNotEmpty() && y.isNotEmpty() && (x in y || y in x) } }
+private val NOISE = Regex("karaoke|tribute|cover|made famous|type beat|sped up|slowed|8d", RegexOption.IGNORE_CASE)
+
+/** Gemini proposes, YouTube Music confirms each song is real, then Gemini rejects whatever misses the brief. */
 private suspend fun build(
     key: String, ask: String, history: String, profile: UserTasteProfile,
     find: suspend (String, Int) -> List<TrackItem>
 ) = coroutineScope {
     val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-    val model = SwipeModel.shared
-    val plan = GeminiSmart.ask(key, """You plan music for one listener. Request: "$ask". Local hour: $hour.
-Favourite artists: ${profile.topAffinityArtists.take(12).joinToString()}.
-Their past ratings of your crates: $history
-Return JSON: {"title": short crate name, "brief": one sentence on what you understood and will play,
-"queries": 5 YouTube Music searches covering the mood, some near their taste and some discovery,
-"songs": 10 real songs as "title artist" that fit best, "avoid": artists to leave out}""")
-    fun list(n: String) = plan.optJSONArray(n)?.let { a -> List(a.length()) { a.getString(it) } }.orEmpty()
-    val avoid = list("avoid").map { it.lowercase() }
-    fun ok(t: TrackItem) = avoid.none { it.isNotBlank() && it in t.artist.lowercase() }
-    val picks = list("songs").take(10).map { async { find(it, 1).firstOrNull() } }.awaitAll().filterNotNull().filter(::ok)
-    val themed = list("queries").take(5).map { async { find(it, 10) } }.awaitAll().flatten().filter(::ok)
-    // match(), not deckScore(): the top pick should be a safe bet, not an experiment.
-    val peak = picks.maxByOrNull { model.match(it, hour, profile).percent }
-    val mixed = CrateMixer.mix(themed, picks, model, profile, hour, size = 20)
-    val all = (listOfNotNull(peak) + mixed).distinctBy { songKey(it.title, it.artist) }
-    check(all.isNotEmpty()) { "Nothing playable found. Try describing it differently." }
-    Triple(plan.optString("title", "Your crate"), plan.optString("brief"), all)
+    val taste = profile.topAffinityArtists.take(12).joinToString()
+    val plan = GeminiSmart.ask(key, """You are a strict music curator. Request: "$ask". Local hour: $hour.
+Explicit constraints (instrumental, language, era, genre, energy) are absolute and outrank taste.
+Listener likes: $taste. Use that only where it fits the request. Past feedback: $history
+Return JSON: {"title": short crate name, "brief": one short sentence,
+"songs": [25 real songs that satisfy every constraint, as {"t": title, "a": artist}],
+"queries": [3 specific YouTube Music searches that repeat the constraints]}""")
+    val songs = plan.getJSONArray("songs")
+    val picks = (0 until songs.length()).map { songs.getJSONObject(it) }.chunked(8).flatMap { group ->
+        group.map { o ->
+            async {
+                val t = o.optString("t"); val a = o.optString("a")
+                // The first hit is often a cover, so insist on both title and artist.
+                find("$t $a", 5).firstOrNull { near(it.title, t) && near(it.artist, a) }
+            }
+        }.awaitAll().filterNotNull()
+    }
+    val q = plan.optJSONArray("queries")
+    val extra = (0 until (q?.length() ?: 0)).map { async { find(q!!.getString(it), 8) } }.awaitAll().flatten()
+    val pool = (picks + extra.filterNot { NOISE.containsMatchIn("${it.title} ${it.artist}") })
+        .distinctBy { songKey(it.title, it.artist) }.take(45)
+    check(pool.isNotEmpty()) { "Nothing playable found. Try describing it differently." }
+    val numbered = pool.mapIndexed { i, t ->
+        val m = SwipeModel.shared.match(t, hour, profile)
+        "$i. ${t.title} | ${t.artist}" + if (m.known) " | taste ${m.percent}%" else ""
+    }.joinToString("\n")
+    val verdict = GeminiSmart.ask(key, """Request: "$ask".
+Candidates:
+$numbered
+Return JSON {"keep": [indices]}: only songs that clearly satisfy every explicit constraint, best fit first.
+If unsure whether a song qualifies (for example whether it has vocals), drop it. Use taste only to order equal fits.""")
+        .getJSONArray("keep")
+    val perArtist = HashMap<String, Int>()
+    val crate = (0 until verdict.length()).mapNotNull { pool.getOrNull(verdict.optInt(it, -1)) }.distinct()
+        .filter { t -> perArtist.merge(plain(t.artist), 1, Int::plus)!! <= 3 }.take(20)
+    check(crate.isNotEmpty()) { "Nothing matched all of that. Try loosening it." }
+    Triple(plan.optString("title", "Your crate"), plan.optString("brief"), crate)
 }
 
 @Composable
@@ -86,10 +115,13 @@ fun SmartSearchScreen(
     val s = SmartSearch
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val ink = MaterialTheme.colorScheme.onBackground
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant
     var saved by remember(s.crate) { mutableStateOf(false) }
-    BackHandler { s.on = false }
     val sweep = remember { Animatable(if (s.wave) 0f else 1f) }
     LaunchedEffect(Unit) { sweep.animateTo(1f, tween(900)); s.wave = false }
+    DisposableEffect(Unit) { s.visible = true; onDispose { s.visible = false } }
+    BackHandler { s.on = false }
 
     fun run() {
         val key = GeminiSmart.key(context)
@@ -114,75 +146,65 @@ fun SmartSearchScreen(
         p.edit().putString("history", (line + p.getString("history", "")).take(800)).apply()
     }
 
-    Box(modifier.fillMaxSize()) {
-        // Soft red wash so the mode stays visible after the wave has passed.
-        Box(Modifier.fillMaxWidth().height(220.dp).background(Brush.verticalGradient(listOf(Red.copy(alpha = 0.16f), Color.Transparent))))
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(22.dp, 0.dp, 22.dp, 160.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item {
-                Text("Smart search", style = MaterialTheme.typography.titleLarge)
-                Text("Describe the moment, not the song.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            item {
-                OutlinedTextField(
-                    value = s.text, onValueChange = { s.text = it }, modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(28.dp), placeholder = { Text("What's the moment?") },
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { run() }),
-                    colors = OutlinedTextFieldDefaults.colors(focusedBorderColor = Red, unfocusedBorderColor = Red, cursorColor = Red),
-                    trailingIcon = { TextButton(onClick = { s.on = false }) { Text("AI ✕", color = Red) } }
-                )
-            }
-            if (s.crate.isEmpty() && !s.busy) item {
-                FlowRowChips(listOf("Late night drive home", "Study, no vocals", "Gym, need a push", "Rainy and nostalgic")) { s.text = it; run() }
-            }
-            if (s.busy) item {
-                LinearProgressIndicator(Modifier.fillMaxWidth(), color = Red)
-                Text("Reading the mood and digging for songs…", Modifier.padding(top = 8.dp), style = MaterialTheme.typography.bodySmall)
-            }
-            s.error?.let { item { Text(it, color = Red) } }
-            if (s.crate.isNotEmpty()) item {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                    Box(Modifier.padding(16.dp), contentAlignment = Alignment.Center) {
-                        listOf(2 to 12f, 1 to -10f, 0 to 0f).forEach { (i, angle) ->
-                            s.crate.getOrNull(i)?.let {
-                                AsyncImage(it.artworkUrl, null, Modifier.offset(x = (angle * 4).dp).rotate(angle).size(150.dp).clip(RoundedCornerShape(20.dp)), contentScale = ContentScale.Crop)
-                            }
-                        }
+    // Without a content colour, unstyled text falls back to black on black.
+    CompositionLocalProvider(LocalContentColor provides ink) {
+        Box(modifier.fillMaxSize()) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(22.dp, 0.dp, 22.dp, 160.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                item {
+                    FrostedGlassCapsule(shape = CircleShape, modifier = Modifier.fillMaxWidth()) {
+                        TextField(
+                            value = s.text, onValueChange = { s.text = it }, modifier = Modifier.fillMaxWidth(), singleLine = true,
+                            placeholder = { Text("What's the moment?", color = dim) },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { run() }),
+                            leadingIcon = { Icon(Icons.Filled.Search, "Build crate", Modifier.clickable { run() }, tint = dim) },
+                            trailingIcon = { IconButton(onClick = { s.on = false }) { Icon(Icons.Filled.Close, "Close smart search", tint = dim) } },
+                            colors = TextFieldDefaults.colors(
+                                focusedTextColor = ink, unfocusedTextColor = ink, cursorColor = ink,
+                                focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+                                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent
+                            )
+                        )
                     }
-                    Text(s.title, style = MaterialTheme.typography.headlineSmall)
-                    Text(s.brief, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (s.busy) item {
+                    LinearProgressIndicator(Modifier.fillMaxWidth(), color = ink)
+                    Text("Finding songs, then checking each one fits…", Modifier.padding(top = 8.dp), color = dim, style = MaterialTheme.typography.bodySmall)
+                }
+                s.error?.let { item { Text(it) } }
+                if (s.crate.isEmpty() && !s.busy) item {
+                    Text("Try", color = dim, style = MaterialTheme.typography.labelLarge)
+                    FlowRowChips(listOf("Late night drive home", "Study, no vocals", "Gym, need a push", "Rainy and nostalgic")) { s.text = it; run() }
+                }
+                if (s.crate.isNotEmpty()) item {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Button(onClick = { onPlay(s.crate.first(), s.crate) }, colors = ButtonDefaults.buttonColors(containerColor = Red, contentColor = Color.White)) { Text("Play crate") }
-                        TextButton(onClick = { onSave(s.title, s.crate); saved = true }, enabled = !saved) { Text(if (saved) "Saved" else "Save") }
-                        TextButton(onClick = { run() }, enabled = !s.busy) { Text("Remix") }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (s.vote == null) {
-                            Text("Did I get it?", style = MaterialTheme.typography.bodySmall)
-                            OutlinedButton(onClick = { rate(true) }) { Text("👍 Yes") }
-                            OutlinedButton(onClick = { rate(false) }) { Text("👎 No") }
-                        } else {
-                            Text("Noted. Your next crate will use this.", style = MaterialTheme.typography.bodySmall, color = Red)
+                        AsyncImage(s.crate[0].artworkUrl, null, Modifier.size(104.dp).clip(RoundedCornerShape(18.dp)), contentScale = ContentScale.Crop)
+                        Column(Modifier.padding(start = 16.dp)) {
+                            Text(s.title, style = MaterialTheme.typography.titleLarge)
+                            Text(s.brief, color = dim, style = MaterialTheme.typography.bodySmall, maxLines = 4)
                         }
                     }
-                }
-            }
-            itemsIndexed(s.crate) { i, t ->
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-                        .background(if (i == 0) Red.copy(alpha = 0.12f) else Color.Transparent)
-                        .clickable { onPlay(t, s.crate) }.padding(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    AsyncImage(t.artworkUrl, null, Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
-                    Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                        Text(t.title, maxLines = 1)
-                        Text(t.artist, maxLines = 1, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Button(onClick = { onPlay(s.crate.first(), s.crate) }, colors = ButtonDefaults.buttonColors(containerColor = ink, contentColor = MaterialTheme.colorScheme.background)) { Text("Play") }
+                        TextButton(onClick = { onSave(s.title, s.crate); saved = true }, enabled = !saved) { Text(if (saved) "Saved" else "Save", color = ink) }
+                        Spacer(Modifier.weight(1f))
+                        if (s.vote == null) {
+                            TextButton(onClick = { rate(true) }) { Text("👍") }
+                            TextButton(onClick = { rate(false) }) { Text("👎") }
+                        } else Text("Noted", color = dim)
                     }
-                    if (i == 0) Text("TOP PICK", color = Red, style = MaterialTheme.typography.labelSmall)
+                }
+                itemsIndexed(s.crate) { i, t ->
+                    Row(Modifier.fillMaxWidth().clickable { onPlay(t, s.crate) }, verticalAlignment = Alignment.CenterVertically) {
+                        AsyncImage(t.artworkUrl, null, Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
+                        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                            Text(t.title, maxLines = 1)
+                            Text(t.artist, maxLines = 1, color = dim, style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (i == 0) Box(Modifier.size(7.dp).clip(CircleShape).background(Red))
+                    }
                 }
             }
-        }
         if (sweep.value < 1f) Canvas(Modifier.matchParentSize()) {
             val step = 18.dp.toPx()
             val front = sweep.value * hypot(size.width, size.height) * 1.2f
@@ -197,14 +219,17 @@ fun SmartSearchScreen(
                 x += step
             }
         }
+        }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FlowRowChips(items: List<String>, onClick: (String) -> Unit) =
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items.forEach { label -> Text(label, Modifier.clip(CircleShape).border(1.dp, Red, CircleShape).clickable { onClick(label) }.padding(14.dp, 9.dp)) }
+    FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        items.forEach { label ->
+            Text(label, Modifier.clip(CircleShape).background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.08f)).clickable { onClick(label) }.padding(15.dp, 10.dp))
+        }
     }
 
 @Composable
@@ -212,24 +237,39 @@ fun GeminiKeyCard() {
     val context = LocalContext.current
     val uri = LocalUriHandler.current
     val scope = rememberCoroutineScope()
-    var key by remember { mutableStateOf(GeminiSmart.key(context)) }
-    var status by remember { mutableStateOf(if (key.isBlank()) "" else "Key saved") }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text("1. Open Google AI Studio and sign in.\n2. Tap Create API key, then copy it. No card needed.\n3. Paste it below. NChord picks the model.")
-        Text("Your request and top artists are sent to Google, which may use free-tier data for training.", style = MaterialTheme.typography.bodySmall)
-        TextButton(onClick = { uri.openUri("https://aistudio.google.com/apikey") }) { Text("Open AI Studio", color = Red) }
-        OutlinedTextField(key, { key = it.trim() }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Gemini API key") }, visualTransformation = PasswordVisualTransformation())
-        Button(onClick = {
-            status = "Testing…"
-            scope.launch {
-                status = try {
-                    if (key.isNotBlank()) GeminiSmart.ask(key, "Return the JSON {}")
-                    GeminiSmart.prefs(context).edit().putString("key", key).apply()
-                    if (key.isBlank()) "Key removed" else "Working. Smart search is ready."
-                } catch (e: CancellationException) { throw e
-                } catch (e: Exception) { e.message ?: "Test failed" }
+    val ink = MaterialTheme.colorScheme.onBackground
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant
+    var stored by remember { mutableStateOf(GeminiSmart.key(context)) }
+    var key by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("") }
+    val pill = ButtonDefaults.buttonColors(containerColor = ink.copy(alpha = 0.08f), contentColor = ink)
+    CompositionLocalProvider(LocalContentColor provides ink) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (stored.isNotBlank()) {
+                Text("Gemini")
+                Text("Connected", color = dim, style = MaterialTheme.typography.bodySmall)
+                Button(onClick = { GeminiSmart.prefs(context).edit().remove("key").apply(); stored = "" }, colors = pill) { Text("Disconnect") }
+            } else {
+                Text("Get a free key in Google AI Studio (Create API key) and paste it here. Your request and top artists go to Google.", color = dim, style = MaterialTheme.typography.bodySmall)
+                OutlinedTextField(key, { key = it.trim() }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Gemini API key") },
+                    visualTransformation = PasswordVisualTransformation(), shape = RoundedCornerShape(18.dp),
+                    colors = OutlinedTextFieldDefaults.colors(focusedTextColor = ink, unfocusedTextColor = ink, focusedBorderColor = ink, focusedLabelColor = ink, cursorColor = ink))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(enabled = key.isNotBlank(), colors = pill, onClick = {
+                        status = "Testing…"
+                        scope.launch {
+                            status = try {
+                                GeminiSmart.ask(key, "Return the JSON {}")
+                                GeminiSmart.prefs(context).edit().putString("key", key).apply()
+                                stored = key; ""
+                            } catch (e: CancellationException) { throw e
+                            } catch (e: Exception) { e.message ?: "Test failed" }
+                        }
+                    }) { Text("Connect") }
+                    Button(onClick = { uri.openUri("https://aistudio.google.com/apikey") }, colors = pill) { Text("Get key") }
+                }
+                if (status.isNotBlank()) Text(status, color = dim)
             }
-        }) { Text("Test and save") }
-        Text(status)
+        }
     }
 }

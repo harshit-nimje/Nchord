@@ -174,7 +174,6 @@ fun SearchScreen(
                     },
                     trailingIcon = {
                         Row {
-                        AiPill(onClick = { openSmart(uiState.searchQuery) })
                         if (uiState.searchQuery.isNotEmpty()) {
                             IconButton(
                                 onClick = { onQueryChange("") },

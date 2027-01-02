@@ -35,23 +35,11 @@ internal object RecentSearches {
 }
 
 @Composable
-internal fun AiPill(onClick: () -> Unit) {
-    Text(
-        "✦ AI", color = Red, style = MaterialTheme.typography.labelLarge,
-        modifier = Modifier.minimumInteractiveComponentSize().clip(CircleShape)
-            .border(1.dp, Red, CircleShape).clickable(onClickLabel = "Turn on smart search", onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp)
-    )
-}
-
-@Composable
 internal fun SmartEntryCard(onClick: () -> Unit) {
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(Red.copy(alpha = 0.10f))
-            .border(1.dp, Red.copy(alpha = 0.5f), RoundedCornerShape(20.dp)).clickable(onClick = onClick).padding(18.dp)
-    ) {
-        Text("✦ Describe a moment", style = MaterialTheme.typography.titleMedium, color = Red)
-        Text("A mood or a scene becomes a crate built around your taste.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val ink = MaterialTheme.colorScheme.onBackground
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(ink.copy(alpha = 0.05f)).clickable(onClick = onClick).padding(16.dp)) {
+        Text("✦ Describe a moment", style = MaterialTheme.typography.titleMedium, color = ink)
+        Text("Get a crate for any mood or scene.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

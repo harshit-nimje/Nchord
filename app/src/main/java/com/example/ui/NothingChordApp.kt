@@ -1443,7 +1443,8 @@ fun NothingStaticDotMatrixBackdrop(modifier: Modifier = Modifier) {
     val isDark = MaterialTheme.colorScheme.background.red < 0.2f
     val grey = onBg.copy(alpha = if (isDark) 0.088f else 0.072f)
     val tint by androidx.compose.animation.animateColorAsState(
-        if (dotAccent.isSpecified) dotAccent.copy(alpha = if (isDark) 0.17f else 0.14f) else grey,
+        if (com.example.ui.screens.SmartSearch.visible) Color(0xFFE10600).copy(alpha = 0.42f)
+        else if (dotAccent.isSpecified) dotAccent.copy(alpha = if (isDark) 0.17f else 0.14f) else grey,
         androidx.compose.animation.core.tween(900), label = "dot_tint"
     )
     Box(

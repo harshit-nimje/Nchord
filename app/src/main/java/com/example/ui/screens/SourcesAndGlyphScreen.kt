@@ -288,11 +288,12 @@ fun SourcesAndGlyphScreen(
             }
 
             1 -> {
-                item(key = "gemini") {
-                    SettingsSection("Smart search") { GeminiKeyCard() }
-                }
                 item(key = "google") {
-                    SettingsSection("YouTube & backup") { com.example.ui.components.GoogleAccountCard() }
+                    SettingsSection("YouTube & backup") {
+                        androidx.compose.runtime.CompositionLocalProvider(
+                            androidx.compose.material3.LocalContentColor provides androidx.compose.material3.MaterialTheme.colorScheme.onBackground
+                        ) { com.example.ui.components.GoogleAccountCard() }
+                    }
                 }
                 item(key = "spotify") {
                     SettingsSection("Spotify") {
@@ -315,6 +316,10 @@ fun SourcesAndGlyphScreen(
                             )
                         }
                     }
+                }
+
+                item(key = "gemini") {
+                    SettingsSection("Smart search") { GeminiKeyCard() }
                 }
 
                 item(key = "scrobbling") {
