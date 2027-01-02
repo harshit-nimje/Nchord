@@ -117,7 +117,7 @@ fun SwipeScreen(
         }
         Spacer(Modifier.height(12.dp))
         Crossfade(showStats, Modifier.weight(1f), label = "page") { statsPage ->
-            if (statsPage) StatsPage(remember { stats() })
+            if (statsPage) StatsPage(remember { stats() }, profile)
             else Column(Modifier.fillMaxSize()) {
                 // Room underneath for the edges of the cards behind to peek out.
                 Box(Modifier.weight(1f).fillMaxWidth().padding(bottom = 22.dp)) {
@@ -416,7 +416,7 @@ private fun BoxScope.VerdictOverlay(read: () -> Pair<Verdict, Float>) {
 }
 
 @Composable
-private fun StatsPage(s: SwipeModel.Stats) {
+private fun StatsPage(s: SwipeModel.Stats, profile: UserTasteProfile) {
     val grow = remember { Animatable(0f) }
     LaunchedEffect(Unit) { grow.animateTo(1f, spring(dampingRatio = 0.8f, stiffness = 60f)) }
     val total = s.likes + s.mids + s.hates
@@ -425,6 +425,9 @@ private fun StatsPage(s: SwipeModel.Stats) {
         verticalArrangement = Arrangement.spacedBy(28.dp)
     ) {
         Verdicts(s, total) { grow.value }
+        Section("Your taste board") {
+            com.example.ui.components.TasteBoardView(remember(profile) { com.example.domain.TasteBoard.from(profile) })
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Tile("${(s.confidence * 100).toInt()}%", "Confidence", confidenceNote(s.confidence, total), Modifier.weight(1f))
             Tile("${s.heard}", "Songs shown", s.bestMinutes?.let { "Sweet spot: $it–${it + 1} min" } ?: "Length still open", Modifier.weight(1f))

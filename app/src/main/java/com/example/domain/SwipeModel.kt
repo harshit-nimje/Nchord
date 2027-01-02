@@ -1,6 +1,7 @@
 package com.example.domain
 
 import com.example.data.model.TrackItem
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.roundToInt
@@ -19,6 +20,15 @@ class SwipeModel {
     /** Genre and era per card id, for this session. */
     val traits = HashMap<String, List<String>>()
     var onChange: () -> Unit = {}
+    /** Bumps whenever something is learned, so the rest of the app can re-read the taste. */
+    val revision = MutableStateFlow(0)
+
+    /** Long-term plus current liking per artist, for artists with enough evidence to mean something. */
+    @Synchronized
+    fun artistWeights(): Map<String, Float> = (long.keys + phase.keys)
+        .filter { it.startsWith("a:") && (count[it] ?: 0) >= 2 }
+        .associate { it.removePrefix("a:") to (long[it] ?: 0f) + (phase[it] ?: 0f) }
+        .filterValues { kotlin.math.abs(it) >= 0.05f }
 
     private fun keys(t: TrackItem, hour: Int): List<String> {
         val a = t.artist.substringBefore(",").trim().lowercase()
@@ -42,7 +52,7 @@ class SwipeModel {
     @Synchronized
     fun match(t: TrackItem, hour: Int, profile: UserTasteProfile): Match {
         val artist = t.artist.split(",", "&", " feat.", " ft.").first().trim()
-        val w = profile.artistWeights[TasteAndSearchRankingEngine.normalizeText(artist)] ?: 0f
+        val w = (profile.libraryWeights ?: profile.artistWeights)[TasteAndSearchRankingEngine.normalizeText(artist)] ?: 0f
         val library = if (w > 0f) (0.6 * ln(1.0 + w)).coerceAtMost(2.4) else (0.5 * w).coerceAtLeast(-1.5)
         val percent = (sigmoid(logit(t, hour) + library) * 100).roundToInt().coerceIn(1, 99)
         return Match(percent, w != 0f || (count[keys(t, hour)[0]] ?: 0) > 0)
@@ -55,6 +65,18 @@ class SwipeModel {
         return match(t, hour, profile).percent / 100f +
             0.25f / sqrt(1f + (count[keys(t, hour)[0]] ?: 0)) +
             0.10f / sqrt(1f + (genre?.let { count[it] } ?: 0))
+    }
+
+    /**
+     * Thompson sampling: draw a plausible liking from what is still uncertain about the artist and
+     * genre. Well-known ones barely move; new ones sometimes come out on top and get tried.
+     */
+    @Synchronized
+    fun sample(t: TrackItem, hour: Int, profile: UserTasteProfile, random: java.util.Random): Float {
+        val p = match(t, hour, profile).percent / 100.0
+        val genre = traits[t.id]?.firstOrNull()
+        val variance = 1.0 / (1 + (count[keys(t, hour)[0]] ?: 0)) + 0.25 / (1 + (genre?.let { count[it] } ?: 0))
+        return sigmoid(ln(p / (1 - p)) + random.nextGaussian() * 0.8 * sqrt(variance))
     }
 
     @Synchronized
@@ -71,6 +93,7 @@ class SwipeModel {
             phase[it] = (phase[it] ?: 0f) + 0.40f * rate * err
             count[it] = (count[it] ?: 0) + 1
         }
+        revision.value++
         onChange()
     }
 
@@ -142,6 +165,7 @@ class SwipeModel {
             synchronized(this) {
                 long.clear(); long.putAll(l); phase.clear(); phase.putAll(p)
                 count.clear(); count.putAll(c); seen.clear(); seen.addAll(s); updatedAt = at; confidence = conf
+                revision.value++
                 onChange()
             }
         }

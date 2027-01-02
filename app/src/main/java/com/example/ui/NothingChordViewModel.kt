@@ -207,20 +207,31 @@ class NothingChordViewModel(
         .map { it.spotifyProfile.topArtists to it.spotifyTopTracks }
         .distinctUntilChanged()
 
+    /** Everything the taste is read from beyond the library itself. */
+    private val tasteExtrasFlow = combine(
+        repository.glyphSettingsFlow.map { it.favoriteArtists }.distinctUntilChanged(),
+        repository.playlistArtistsFlow,
+        com.example.domain.SwipeModel.shared.revision,
+        spotifyTasteSliceFlow
+    ) { favorites, playlistArtists, _, spotify -> Triple(favorites, playlistArtists, spotify) }
+
     val userTasteProfile: StateFlow<com.example.domain.UserTasteProfile> = combine(
         savedTracks,
-        repository.allScrobblesFlow,
+        repository.fullHistoryFlow,
         downloadedTracks,
         userPlaylists,
-        spotifyTasteSliceFlow
-    ) { saved, scrobbles, downloads, playlists, (spArtists, spTopTracks) ->
+        tasteExtrasFlow
+    ) { saved, scrobbles, downloads, playlists, (favorites, playlistArtists, spotify) ->
         com.example.domain.TasteAndSearchRankingEngine.buildTasteProfile(
             savedTracks = saved,
             scrobbles = scrobbles,
             downloadedTracks = downloads,
             userPlaylists = playlists,
-            spotifyTopArtists = spArtists,
-            spotifyTopTracks = spTopTracks
+            spotifyTopArtists = spotify.first,
+            spotifyTopTracks = spotify.second,
+            swipeArtists = com.example.domain.SwipeModel.shared.artistWeights(),
+            favoriteArtists = favorites,
+            playlistArtists = playlistArtists
         )
     }.flowOn(Dispatchers.Default).stateIn(
         scope = viewModelScope,
@@ -1320,6 +1331,7 @@ class NothingChordViewModel(
             return
         }
         _uiState.update { it.withQueue(it.playQueue().addToQueue(track)) }
+        model.learn(track, true, 0.3f, hour())
         emitFeedback("Added to Queue • ${track.title}")
         viewModelScope.launch { repository.prewarmTrackStream(track) }
     }
@@ -2985,6 +2997,7 @@ class NothingChordViewModel(
     private val undos = ArrayDeque<Undo>()
     private val shown = HashSet<String>()
     private var deckJob: Job? = null
+    private val random = java.util.Random()
     private var genreTurn = (0..20).random()
     private fun hour() = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
 
@@ -3043,8 +3056,12 @@ class NothingChordViewModel(
             val genres = listOf("pop", "hip hop", "indie", "electronic", "rock", "r&b", "bollywood", "jazz",
                 "punjabi", "k-pop", "latin", "metal", "folk", "classical", "afrobeats", "lofi", "soul", "country")
             val stats = model.stats()
-            val liked = (stats.phaseNow.map { it.first } + userTasteProfile.value.topAffinityArtists)
-                .distinct().shuffled().take(3)
+            val profile = userTasteProfile.value
+            val top = (stats.phaseNow.map { it.first } + profile.topAffinityArtists).distinct().shuffled().take(3)
+            // One artist strung to a favourite, so the deck walks outward along the board.
+            val linked = top.flatMap { profile.graph.neighbours(com.example.domain.TasteAndSearchRankingEngine.normalizeText(it), 3) }
+                .map(profile::nameOf).shuffled().take(1)
+            val liked = (top + linked).distinct()
             // Rotating genres guarantee range over time, whatever the taste says.
             val explore = List(if (liked.isEmpty()) 6 else 3) { genres[genreTurn++ % genres.size] } +
                 stats.genres.map { it.first }.shuffled().take(1)
@@ -3063,7 +3080,7 @@ class NothingChordViewModel(
                             com.example.domain.songKey(it.track.title, it.track.artist) !in owned &&
                             it.track.artist.substringBefore(",").trim().lowercase() !in stats.avoided
                     }
-                    .map { it to model.deckScore(it.track, hour(), userTasteProfile.value) }
+                    .map { it to model.sample(it.track, hour(), userTasteProfile.value, random) }
                     .sortedByDescending { it.second }
                     .map { it.first }
                     .filter { artists.add(it.track.artist.lowercase()) }
@@ -3106,7 +3123,7 @@ class NothingChordViewModel(
         model.markSeen(card.track.id)
         _taste.value = TasteMeter(model.confidence, model.confidence - _taste.value.value, _taste.value.swipes + 1)
         if (save) viewModelScope.launch {
-            repository.toggleSaveTrack(card.track)
+            if (repository.toggleSaveTrack(card.track)) downloadIfLiked(card.track)
             emitFeedback("Added to Liked")
         }
         if (queue) {
@@ -3122,7 +3139,9 @@ class NothingChordViewModel(
         val left = _deck.value.filterNot { it.track.id == card.track.id }
         val rest = left.drop(3)
             .filterNot { liked == false && it.track.artist.equals(card.track.artist, ignoreCase = true) }
-            .sortedByDescending { model.deckScore(it.track, hour(), userTasteProfile.value) }
+            .map { it to model.sample(it.track, hour(), userTasteProfile.value, random) }
+            .sortedByDescending { it.second }
+            .map { it.first }
         _deck.value = left.take(3) + rest
         loadDeck()
     }
@@ -3158,9 +3177,12 @@ class NothingChordViewModel(
 
     fun toggleSaveTrack(track: TrackItem) {
         triggerConfirmHaptic()
-        if (track.id !in savedTrackIds.value) model.learn(track, true, 0.8f, hour())
+        // Liking teaches more than un-liking takes back.
+        val liking = track.id !in savedTrackIds.value
+        model.learn(track, liking, if (liking) 0.8f else 0.4f, hour())
         viewModelScope.launch {
             val nowSaved = repository.toggleSaveTrack(track)
+            if (nowSaved) downloadIfLiked(track)
             val syncSuffix = if (_uiState.value.spotifyProfile.isConnected) " & Spotify" else ""
             emitFeedback(if (nowSaved) "Saved to Library$syncSuffix" else "Removed from Saved")
         }
@@ -3266,6 +3288,23 @@ class NothingChordViewModel(
     fun setSwipeRightAddsToLiked(enabled: Boolean) {
         triggerHaptic()
         viewModelScope.launch { repository.setSwipeRightAddsToLiked(enabled) }
+    }
+
+    fun setDownloadLiked(enabled: Boolean) {
+        triggerHaptic()
+        viewModelScope.launch { repository.setDownloadLiked(enabled) }
+    }
+
+    fun setDownloadQualityTier(tier: AudioQualityTier) {
+        triggerHaptic()
+        viewModelScope.launch { repository.setDownloadQualityTier(tier) }
+    }
+
+    /** "Download if liked": only for a like made here, never a bulk sync. */
+    private fun downloadIfLiked(track: TrackItem) {
+        if (glyphSettings.value.downloadLiked && !com.example.data.remote.PlaybackSources.spotifyOnly &&
+            track.sourceType != AudioSourceType.LOCAL_FILE && track.id !in downloadedTrackIds.value
+        ) downloadTrackOffline(track)
     }
 
     fun setSpatialEnabled(enabled: Boolean) {

@@ -8,6 +8,7 @@ import com.example.data.model.UserPlaylist
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.ln
+import kotlin.math.pow
 
 /**
  * Snapshot of the listener's evolving musical taste built from real on-device behavior:
@@ -16,6 +17,15 @@ import kotlin.math.ln
  * - Scrobble history (exponentially recency-weighted + repeat-listen loyalty bonus + circadian hour resonance)
  * - User-curated playlists & optional synced Spotify top artists
  */
+/** What one artist has earned: the raw counts behind the weight. [hours] is plays per 6-hour block. */
+data class ArtistEvidence(
+    val plays: Int = 0,
+    val skips: Int = 0,
+    val likes: Int = 0,
+    val downloads: Int = 0,
+    val hours: List<Int> = listOf(0, 0, 0, 0)
+)
+
 @Immutable
 data class UserTasteProfile(
     val artistWeights: Map<String, Float> = emptyMap(),
@@ -26,8 +36,18 @@ data class UserTasteProfile(
     val preferredDurationSec: Int = 210,
     val totalSignalEvents: Int = 0,
     val maturityRatio: Float = 0f,
-    val topAffinityArtists: List<String> = emptyList()
+    val topAffinityArtists: List<String> = emptyList(),
+    /** Weights from listening and library alone, without swipes; null means [artistWeights] is that. */
+    val libraryWeights: Map<String, Float>? = null,
+    val graph: TasteGraph = TasteGraph(),
+    val evidence: Map<String, ArtistEvidence> = emptyMap(),
+    val displayNames: Map<String, String> = emptyMap(),
+    /** Artists taking a much bigger share of the last week than of the long run. */
+    val risingArtists: Set<String> = emptySet()
 ) {
+    fun nameOf(key: String): String = displayNames[key]
+        ?: key.split(" ").joinToString(" ") { it.replaceFirstChar(Char::uppercase) }
+
     val hasPersonalSignal: Boolean
         get() = totalSignalEvents > 0
 }
@@ -136,8 +156,22 @@ object TasteAndSearchRankingEngine {
         userPlaylists: List<UserPlaylist> = emptyList(),
         spotifyTopArtists: List<String> = emptyList(),
         spotifyTopTracks: List<TrackItem> = emptyList(),
-        nowMs: Long = System.currentTimeMillis()
+        nowMs: Long = System.currentTimeMillis(),
+        /** What swiping has learned per artist, positive or negative. */
+        swipeArtists: Map<String, Float> = emptyMap(),
+        /** Picked during setup. */
+        favoriteArtists: List<String> = emptyList(),
+        /** The artist strings of each user playlist. */
+        playlistArtists: List<List<String>> = emptyList()
     ): UserTasteProfile {
+        val evidence = HashMap<String, ArtistEvidence>()
+        fun primaryKey(raw: String) = normalizeText(artistNames(raw).firstOrNull().orEmpty())
+        fun note(raw: String, change: (ArtistEvidence) -> ArtistEvidence) {
+            val key = primaryKey(raw)
+            if (key.length >= 2) evidence[key] = change(evidence[key] ?: ArtistEvidence())
+        }
+        val recentMass = HashMap<String, Float>()
+        val longMass = HashMap<String, Float>()
         val artistScores = HashMap<String, Float>()
         val tokenScores = HashMap<String, Float>()
         val playCounts = HashMap<String, Int>()
@@ -201,14 +235,26 @@ object TasteAndSearchRankingEngine {
 
         sortedScrobbles.forEachIndexed { idx, scrobble ->
             val ageHours = ((nowMs - scrobble.playedAt).coerceAtLeast(0L)) / 3_600_000f
-            // Half-life ~ 5 days (120h) so recent obsessions surface quickly while older favorites persist
-            val timeDecay = (0.38f + 0.62f * exp(-ageHours / 140f)).coerceIn(0.35f, 1.0f)
+            // Two memories: a 5-day one for current obsessions, a 60-day one for lasting taste.
+            val days = ageHours / 24f
+            val timeDecay = 0.25f + 0.40f * 0.5f.pow(days / 60f) + 0.35f * 0.5f.pow(days / 5f)
             val repeatCount = playCounts[scrobble.trackId] ?: 1
             val loyaltyBoost = 1f + (ln(repeatCount.toFloat() + 1f) * 0.42f).coerceAtMost(1.35f)
             val rankFreshness = if (idx < 12) 1.22f else 1.0f
             val listen = listenWeight(scrobble.listenedMs, scrobble.durationMs)
             val w = 2.6f * timeDecay * loyaltyBoost * rankFreshness * listen
             addArtistSignal(scrobble.artist, w)
+            val block = java.util.Calendar.getInstance().apply { timeInMillis = scrobble.playedAt }
+                .get(java.util.Calendar.HOUR_OF_DAY) / 6
+            note(scrobble.artist) { e ->
+                if (listen < 0f) e.copy(skips = e.skips + 1)
+                else e.copy(plays = e.plays + 1, hours = e.hours.mapIndexed { i, n -> if (i == block) n + 1 else n })
+            }
+            if (listen > 0f) {
+                val key = primaryKey(scrobble.artist)
+                longMass.merge(key, listen, Float::plus)
+                if (days <= 7f) recentMass.merge(key, listen, Float::plus)
+            }
             addTokenSignals(scrobble.title, scrobble.album, w * 0.28f)
             if (listen > 0f) addDurationSample(scrobble.durationMs, timeDecay * listen)
         }
@@ -231,6 +277,37 @@ object TasteAndSearchRankingEngine {
             addTokenSignals(track.title, track.album, w * 0.25f)
         }
 
+        // 6. Setup picks: a modest prior that real behaviour soon outweighs.
+        favoriteArtists.forEach { addArtistSignal(it, 3.5f) }
+        savedTracks.forEach { t -> note(t.artist) { it.copy(likes = it.likes + 1) } }
+        downloadedTracks.forEach { t -> note(t.artist) { it.copy(downloads = it.downloads + 1) } }
+
+        // An artist you keep skipping is trusted less: Beta-smoothed completion rate, prior 2 plays.
+        evidence.forEach { (key, e) ->
+            val w = artistScores[key] ?: return@forEach
+            if (w > 0f && e.skips > 0) {
+                artistScores[key] = w * ((e.plays + e.likes + 2f) / (e.plays + e.likes + e.skips + 2f))
+            }
+        }
+        val libraryOnly = HashMap(artistScores)
+        swipeArtists.forEach { (raw, learned) ->
+            val key = normalizeText(raw)
+            if (key.length >= 2) artistScores.merge(key, 9f * learned, Float::plus)
+        }
+
+        val recentTotal = recentMass.values.sum()
+        val longTotal = longMass.values.sum()
+        val rising = if (recentTotal < 3f || longTotal <= recentTotal) emptySet() else recentMass.filter { (key, mass) ->
+            mass >= 2f && mass / recentTotal > 1.6f * (longMass[key] ?: mass) / longTotal
+        }.keys.toSet()
+
+        val sessionGroups = TasteGraph.sessions(
+            scrobbles.filter { listenWeight(it.listenedMs, it.durationMs) > 0f }
+                .map { primaryKey(it.artist) to it.playedAt }
+        )
+        val playlistGroups = playlistArtists.map { list -> list.mapTo(LinkedHashSet(), ::primaryKey).filter { it.length >= 2 }.toSet() }
+        val graph = TasteGraph.build(sessionGroups + playlistGroups)
+
         // Build display-cased top affinity artist list by matching back against known artist strings
         val displayArtistLookup = HashMap<String, String>()
         fun rememberDisplayName(raw: String) {
@@ -241,6 +318,7 @@ object TasteAndSearchRankingEngine {
             }
         }
         spotifyTopArtists.forEach(::rememberDisplayName)
+        favoriteArtists.forEach(::rememberDisplayName)
         savedTracks.forEach { rememberDisplayName(it.artist) }
         downloadedTracks.forEach { rememberDisplayName(it.artist) }
         sortedScrobbles.forEach { rememberDisplayName(it.artist) }
@@ -257,7 +335,7 @@ object TasteAndSearchRankingEngine {
         }.distinct().take(10)
 
         val signalCount = savedTracks.size * 2 + scrobbles.size + downloadedTracks.size * 2 +
-            spotifyTopArtists.size * 2 + userPlaylists.size
+            spotifyTopArtists.size * 2 + userPlaylists.size + favoriteArtists.size + swipeArtists.size
         val maturity = (signalCount.toFloat() / 18f).coerceIn(0f, 1f)
         val prefDuration = if (durationWeightTotal > 0.5f) {
             (weightedDurationSumSec / durationWeightTotal).toInt().coerceIn(110, 420)
@@ -274,7 +352,12 @@ object TasteAndSearchRankingEngine {
             preferredDurationSec = prefDuration,
             totalSignalEvents = signalCount,
             maturityRatio = maturity,
-            topAffinityArtists = topDisplayArtists
+            topAffinityArtists = topDisplayArtists,
+            libraryWeights = libraryOnly,
+            graph = graph,
+            evidence = evidence,
+            displayNames = displayArtistLookup,
+            risingArtists = rising
         )
     }
 
@@ -296,7 +379,9 @@ object TasteAndSearchRankingEngine {
         // Expand top artists with 1–2 sonic neighbors so discovery introduces fresh kindred artists
         val kindredExpansion = ArrayList<String>()
         profile.topAffinityArtists.take(3).forEach { fav ->
-            val neighbors = SONIC_ADJACENCY[normalizeText(fav)].orEmpty()
+            val key = normalizeText(fav)
+            val neighbors = profile.graph.neighbours(key, 2).map(profile::nameOf)
+                .ifEmpty { SONIC_ADJACENCY[key].orEmpty() }
             kindredExpansion.addAll(neighbors.take(2))
         }
 
@@ -354,10 +439,16 @@ object TasteAndSearchRankingEngine {
 
         var score = 10f + learned
         val primaryNorm = normalizeText(track.artist.substringBefore(",").substringBefore(" feat.").trim())
-        val directArtistWeight = profile.artistWeights[primaryNorm] ?: 0f
+        // Swipes already arrive through [learned], so score the library side without them.
+        val weights = profile.libraryWeights ?: profile.artistWeights
+        val directArtistWeight = weights[primaryNorm] ?: 0f
 
         if (directArtistWeight > 0f) {
             score += (ln(1f + directArtistWeight) * 14f).coerceAtMost(42f)
+        } else if (directArtistWeight < 0f) {
+            score += (directArtistWeight * 4f).coerceAtLeast(-25f)
+        } else if (linkedAffinity(primaryNorm, profile, weights) > 0f) {
+            score += 27f * linkedAffinity(primaryNorm, profile, weights).coerceAtMost(0.5f)
         } else {
             // Check if artist is sonically adjacent to one of the user's top artists
             val isAdjacent = profile.topAffinityArtists.take(4).any { fav ->
@@ -367,6 +458,16 @@ object TasteAndSearchRankingEngine {
                 score += 13.5f * (0.4f + 0.6f * profile.maturityRatio)
             }
         }
+
+        // Time of day: lift artists this listener reaches for around now.
+        profile.evidence[primaryNorm]?.let { e ->
+            val timed = e.hours.sum()
+            if (timed >= 3) {
+                val share = (e.hours[hour / 6] + 1f) / (timed + 4f)
+                score += ((share - 0.25f) * 10f).coerceIn(-2f, 6f)
+            }
+        }
+        if (primaryNorm in profile.risingArtists) score += 5f
 
         // Token resonance (album/track vocabulary)
         val tokens = extractMeaningfulTokens("${track.title} ${track.album}")
@@ -403,6 +504,13 @@ object TasteAndSearchRankingEngine {
         return score
     }
 
+    /** 0..1: how strongly [artist] is strung to the artists this listener likes most. */
+    private fun linkedAffinity(artist: String, profile: UserTasteProfile, weights: Map<String, Float>): Float {
+        val links = profile.graph.links[artist] ?: return 0f
+        val best = weights.values.maxOrNull()?.takeIf { it > 0f } ?: return 0f
+        return links.entries.maxOf { (other, strength) -> strength * ((weights[other] ?: 0f) / best).coerceAtLeast(0f) }
+    }
+
     /**
      * Ranks candidate discovery tracks by evolving taste affinity while enforcing artist diversity
      * so no single artist monopolizes consecutive slots.
@@ -427,28 +535,32 @@ object TasteAndSearchRankingEngine {
             return deduped.values.take(maxResults)
         }
 
-        val scored = deduped.values
+        val pool = deduped.values
             .mapIndexed { idx, track ->
                 // Preserve slight editorial position anchor while letting taste profile drive ranking
                 val editorialAnchor = (18 - idx).coerceAtLeast(0) * 0.35f * (1f - profile.maturityRatio * 0.55f)
                 track to (scoreTrackForTaste(track, profile, unplayableIds) + editorialAnchor)
             }
             .sortedByDescending { it.second }
-            .map { it.first }
             .toMutableList()
 
-        // Greedy diversity pass: avoid >1 back-to-back song by the exact same primary artist
-        val diversified = ArrayList<TrackItem>(minOf(maxResults, scored.size))
-        var lastArtist = ""
-        while (scored.isNotEmpty() && diversified.size < maxResults) {
-            val pickIdx = scored.indexOfFirst {
-                normalizeText(it.artist.substringBefore(",")) != lastArtist
-            }.let { if (it >= 0) it else 0 }
-            val picked = scored.removeAt(pickIdx)
-            lastArtist = normalizeText(picked.artist.substringBefore(","))
-            diversified.add(picked)
+        // Maximal marginal relevance: each pick trades its score against how much it repeats the list so far.
+        val out = ArrayList<TrackItem>(minOf(maxResults, pool.size))
+        val taken = HashMap<String, Int>()
+        var last = ""
+        fun artistOf(t: TrackItem) = normalizeText(t.artist.substringBefore(","))
+        while (pool.isNotEmpty() && out.size < maxResults) {
+            fun value(entry: Pair<TrackItem, Float>): Float {
+                val artist = artistOf(entry.first)
+                return entry.second - 9f * (taken[artist] ?: 0) - 6f * profile.graph.strength(last, artist) -
+                    (if (artist == last) 1_000f else 0f)
+            }
+            val picked = pool.removeAt(pool.indices.maxByOrNull { value(pool[it]) }!!).first
+            last = artistOf(picked)
+            taken.merge(last, 1, Int::plus)
+            out.add(picked)
         }
-        return diversified
+        return out
     }
 
     /**
