@@ -44,6 +44,8 @@ class NothingPreferencesStore(private val context: Context) {
         val SPATIAL_ENABLED = booleanPreferencesKey("spatial_enabled")
         val LOUDNESS_ENABLED = booleanPreferencesKey("loudness_enabled")
         val SWIPE_RIGHT_ADDS_TO_LIKED = booleanPreferencesKey("swipe_right_adds_to_liked")
+        val DOWNLOAD_LIKED = booleanPreferencesKey("download_liked")
+        val DOWNLOAD_QUALITY = stringPreferencesKey("download_quality_tier")
         val EQ_ENABLED = booleanPreferencesKey("eq_enabled")
         val EQ_BANDS = stringPreferencesKey("eq_bands_csv")
         val UNPLAYABLE_TRACK_IDS = stringPreferencesKey("unplayable_track_ids_csv")
@@ -114,6 +116,11 @@ class NothingPreferencesStore(private val context: Context) {
             spatialEnabled = prefs[Keys.SPATIAL_ENABLED] ?: false,
             loudnessEnabled = prefs[Keys.LOUDNESS_ENABLED] ?: false,
             swipeRightAddsToLiked = prefs[Keys.SWIPE_RIGHT_ADDS_TO_LIKED] ?: true,
+            downloadLiked = prefs[Keys.DOWNLOAD_LIKED] ?: false,
+            // Until picked, downloads follow the Wi-Fi streaming choice, as they always did.
+            downloadQualityTier = AudioQualityTier.fromId(
+                prefs[Keys.DOWNLOAD_QUALITY] ?: prefs[Keys.AUDIO_QUALITY_TIER]
+            ),
             shuffleEnabled = prefs[Keys.SHUFFLE_ENABLED] ?: false,
             flowShuffle = prefs[Keys.FLOW_SHUFFLE] ?: false,
             repeatMode = runCatching {
@@ -251,6 +258,14 @@ class NothingPreferencesStore(private val context: Context) {
 
     suspend fun setSwipeRightAddsToLiked(enabled: Boolean) {
         context.nothingDataStore.edit { it[Keys.SWIPE_RIGHT_ADDS_TO_LIKED] = enabled }
+    }
+
+    suspend fun setDownloadLiked(enabled: Boolean) {
+        context.nothingDataStore.edit { it[Keys.DOWNLOAD_LIKED] = enabled }
+    }
+
+    suspend fun setDownloadQualityTier(tier: AudioQualityTier) {
+        context.nothingDataStore.edit { it[Keys.DOWNLOAD_QUALITY] = tier.id }
     }
 
     suspend fun setEqEnabled(enabled: Boolean) {

@@ -118,7 +118,9 @@ fun SourcesAndGlyphScreen(
     onCheckForUpdate: () -> Unit = {},
     onBack: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
-    onPlaybackSourceChanged: (Boolean) -> Unit = {}
+    onPlaybackSourceChanged: (Boolean) -> Unit = {},
+    onToggleDownloadLiked: (Boolean) -> Unit = {},
+    onSelectDownloadQuality: (AudioQualityTier) -> Unit = {}
 ) {
     if (onBack != null) {
         BackHandler(onBack = onBack)
@@ -271,6 +273,28 @@ fun SourcesAndGlyphScreen(
                                         text = note,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (!spotifyOnly) {
+                        item(key = "downloads") {
+                            SettingsSection("Downloads") {
+                                ToggleRow("Download if liked", "Liking a song also saves it for offline", settings.downloadLiked, onToggleDownloadLiked, "switch_download_liked")
+                                Text(
+                                    text = "Download quality",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                AudioQualityTier.entries.reversed().forEach { tier ->
+                                    ChoiceRow(
+                                        title = tier.title,
+                                        subtitle = tier.bitrateSummary,
+                                        selected = settings.downloadQualityTier == tier,
+                                        onClick = { onSelectDownloadQuality(tier) },
+                                        tag = "download_tier_${tier.name}"
                                     )
                                 }
                             }

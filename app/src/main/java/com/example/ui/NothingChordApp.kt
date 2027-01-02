@@ -832,6 +832,8 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
                             },
                             onSyncSpotify = { viewModel.syncSpotifyData() },
                             onPlaybackSourceChanged = { viewModel.syncSpotifyLikes(force = true) },
+                            onToggleDownloadLiked = { viewModel.setDownloadLiked(it) },
+                            onSelectDownloadQuality = { viewModel.setDownloadQualityTier(it) },
                             onDisconnectSpotify = { viewModel.disconnectSpotifyAccount() },
                             onConnectLastFm = { user, pass -> viewModel.connectLastFm(user, pass) },
                             onConnectListenBrainz = { user, token -> viewModel.connectListenBrainz(user, token) },

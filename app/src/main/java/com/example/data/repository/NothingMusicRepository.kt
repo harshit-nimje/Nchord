@@ -1267,10 +1267,11 @@ class NothingMusicRepository(
         val settings = prefsStore.glyphSettingsFlow.first()
         downloadManager.setPending(track.id, true) // ring shows from the tap
         try {
-            val lossless = if (settings.audioQualityTier == AudioQualityTier.LOSSLESS_LDAC) FullStreamEngine.findLossless(track) else null
+            val tier = settings.downloadQualityTier
+            val lossless = if (tier == AudioQualityTier.LOSSLESS_LDAC) FullStreamEngine.findLossless(track) else null
             val resolved = lossless ?: FullStreamEngine.resolveFullLengthStream(
                 track = track,
-                qualityTier = settings.audioQualityTier,
+                qualityTier = tier,
                 customPipedNode = settings.customPipedInstance,
                 forceAlternate = false
             )
@@ -1897,6 +1898,8 @@ class NothingMusicRepository(
     suspend fun setSpatialEnabled(enabled: Boolean) = prefsStore.setSpatialEnabled(enabled)
     suspend fun setLoudnessEnabled(enabled: Boolean) = prefsStore.setLoudnessEnabled(enabled)
     suspend fun setSwipeRightAddsToLiked(enabled: Boolean) = prefsStore.setSwipeRightAddsToLiked(enabled)
+    suspend fun setDownloadLiked(enabled: Boolean) = prefsStore.setDownloadLiked(enabled)
+    suspend fun setDownloadQualityTier(tier: AudioQualityTier) = prefsStore.setDownloadQualityTier(tier)
     suspend fun setEqEnabled(enabled: Boolean) = prefsStore.setEqEnabled(enabled)
     suspend fun setEqBands(bandsDb: List<Float>) = prefsStore.setEqBands(bandsDb)
     suspend fun setGlyphReactive(enabled: Boolean) = prefsStore.setGlyphReactive(enabled)

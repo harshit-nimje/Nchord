@@ -3106,7 +3106,7 @@ class NothingChordViewModel(
         model.markSeen(card.track.id)
         _taste.value = TasteMeter(model.confidence, model.confidence - _taste.value.value, _taste.value.swipes + 1)
         if (save) viewModelScope.launch {
-            repository.toggleSaveTrack(card.track)
+            if (repository.toggleSaveTrack(card.track)) downloadIfLiked(card.track)
             emitFeedback("Added to Liked")
         }
         if (queue) {
@@ -3161,6 +3161,7 @@ class NothingChordViewModel(
         if (track.id !in savedTrackIds.value) model.learn(track, true, 0.8f, hour())
         viewModelScope.launch {
             val nowSaved = repository.toggleSaveTrack(track)
+            if (nowSaved) downloadIfLiked(track)
             val syncSuffix = if (_uiState.value.spotifyProfile.isConnected) " & Spotify" else ""
             emitFeedback(if (nowSaved) "Saved to Library$syncSuffix" else "Removed from Saved")
         }
@@ -3266,6 +3267,23 @@ class NothingChordViewModel(
     fun setSwipeRightAddsToLiked(enabled: Boolean) {
         triggerHaptic()
         viewModelScope.launch { repository.setSwipeRightAddsToLiked(enabled) }
+    }
+
+    fun setDownloadLiked(enabled: Boolean) {
+        triggerHaptic()
+        viewModelScope.launch { repository.setDownloadLiked(enabled) }
+    }
+
+    fun setDownloadQualityTier(tier: AudioQualityTier) {
+        triggerHaptic()
+        viewModelScope.launch { repository.setDownloadQualityTier(tier) }
+    }
+
+    /** "Download if liked": only for a like made here, never a bulk sync. */
+    private fun downloadIfLiked(track: TrackItem) {
+        if (glyphSettings.value.downloadLiked && !com.example.data.remote.PlaybackSources.spotifyOnly &&
+            track.sourceType != AudioSourceType.LOCAL_FILE && track.id !in downloadedTrackIds.value
+        ) downloadTrackOffline(track)
     }
 
     fun setSpatialEnabled(enabled: Boolean) {
