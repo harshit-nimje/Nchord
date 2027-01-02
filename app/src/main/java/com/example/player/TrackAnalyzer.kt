@@ -28,7 +28,11 @@ internal class TrackAnalyzer(private val context: Context, private val scope: Co
     @Volatile
     var current: BeatMap? = null
         private set
+    @Volatile
     private var key: String? = null
+
+    /** The map only for [trackKey], so a previous song's beats never land on a new one. */
+    fun mapFor(trackKey: String): BeatMap? = if (key == trackKey) current else null
     private var job: Job? = null
     private val done = object : LinkedHashMap<String, BeatMap>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: Map.Entry<String, BeatMap>) = size > 6

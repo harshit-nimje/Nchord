@@ -409,6 +409,23 @@ class NothingAudioEngine(private val context: Context) {
         _state.value = _state.value.copy(playbackSpeed = 1f, beatMap = null, durationMs = track.durationMs)
     }
 
+    /**
+     * Spotify mode: analyse our own low-bitrate copy of the same song, so the beat waves and the
+     * spectrum still run while Spotify owns the audio. No audio is played from it.
+     */
+    fun startRemoteAnalysis(track: TrackItem, resolved: ResolvedStreamResult) {
+        if (!isRemote) return
+        val url = resolved.url ?: return
+        if (_state.value.currentTrack?.id != track.id) return
+        (analyzer ?: TrackAnalyzer(context.applicationContext, engineScope).also { analyzer = it })
+            .start(track.id, url, resolved.requestHeaders)
+    }
+
+    /** Leaves the deck: stop decoding, the backdrop falls back to the plain field. */
+    fun stopRemoteAnalysis() {
+        if (isRemote) analyzer?.stop()
+    }
+
     /** Only events for this uri count, so late events from the previous song are ignored. */
     fun expectRemote(uri: String) {
         remoteUri = uri
@@ -449,9 +466,18 @@ class NothingAudioEngine(private val context: Context) {
         progressJob?.cancel()
         if (playing) progressJob = engineScope.launch {
             while (isActive) {
-                delay(250L)
+                delay(100L)
                 val at = remoteAnchorMs + SystemClock.elapsedRealtime() - remoteAnchorAt
-                _state.value = _state.value.copy(currentPositionMs = at.coerceAtMost(_state.value.durationMs))
+                val pos = at.coerceAtMost(_state.value.durationMs)
+                // Spotify mode: beats come from our own analysis of the same song, in its timeline.
+                val map = _state.value.currentTrack?.let { analyzer?.mapFor(it.id) }
+                val levels = map?.levelsAt(pos)
+                _state.value = _state.value.copy(
+                    currentPositionMs = pos,
+                    beatMap = map,
+                    glyphSpectrum = if (levels == null) IDLE_SPECTRUM else List(12) { levels[it / 4] },
+                    sixBandSpectrum = if (levels == null) IDLE_SIX_BANDS else List(6) { levels[it / 2] }
+                )
             }
         }
         if (changed) {

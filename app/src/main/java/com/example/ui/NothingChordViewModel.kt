@@ -2188,6 +2188,7 @@ class NothingChordViewModel(
                     "Couldn't find it on Spotify. Check you're connected"
                 } else {
                     audioEngine.expectRemote(uri)
+                    refreshSpotifyAnalysis(track)
                     repository.playOnSpotify(uri)
                 }
                 if (error != null) {
@@ -2525,6 +2526,43 @@ class NothingChordViewModel(
         }
         runCatching { network.registerDefaultNetworkCallback(callback) }
         addCloseable(AutoCloseable { runCatching { network.unregisterNetworkCallback(callback) } })
+    }
+
+    private var playerDeckVisible = false
+    private var analysisTrackId: String? = null
+    private var analysisJob: Job? = null
+
+    /**
+     * Spotify mode: our player never receives the audio, so analyse a cheap copy of the same
+     * song for its beat map. Only runs while the now-playing screen is on screen.
+     */
+    private fun refreshSpotifyAnalysis(track: TrackItem? = null) {
+        val active = track ?: audioState.value.currentTrack ?: return
+        if (!com.example.data.remote.PlaybackSources.spotifyOnly || !playerDeckVisible) return
+        if (analysisTrackId == active.id) return
+        analysisTrackId = active.id
+        analysisJob?.cancel()
+        analysisJob = viewModelScope.launch {
+            val resolved = repository.resolveAnalysisStream(active) ?: return@launch
+            // Spotify reports its own duration a moment after the play starts. A different
+            // master would put every beat in the wrong place: skip it, stay on the plain field.
+            kotlinx.coroutines.delay(1_200L)
+            val playingDur = audioState.value.durationMs.takeIf { it > 0L } ?: active.durationMs
+            if (playingDur > 0L && kotlin.math.abs(resolved.durationMs - playingDur) > 2_500L) return@launch
+            audioEngine.startRemoteAnalysis(active, resolved)
+        }
+    }
+
+    /** Called by the now-playing screen as it opens and closes. */
+    fun setPlayerDeckVisible(visible: Boolean) {
+        playerDeckVisible = visible
+        if (visible) {
+            refreshSpotifyAnalysis()
+        } else {
+            analysisJob?.cancel()
+            analysisTrackId = null
+            audioEngine.stopRemoteAnalysis()
+        }
     }
 
     private fun handleTrackCompleted() {

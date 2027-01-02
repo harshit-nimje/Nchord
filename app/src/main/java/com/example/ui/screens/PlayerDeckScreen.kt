@@ -1518,7 +1518,8 @@ private fun LivePlayerBackdropStage(
         artPulse = artPulse,
         staticCutoffYPx = staticCutoffYPx,
         onFrameRendered = onFrameRendered,
-        gooey = com.example.data.remote.PlaybackSources.spotifyOnly,
+        // Spotify mode keeps the gooey field only until our own analysis of the song arrives.
+        gooey = com.example.data.remote.PlaybackSources.spotifyOnly && activeAudio.beatMap == null,
         modifier = Modifier.fillMaxSize()
     )
 }

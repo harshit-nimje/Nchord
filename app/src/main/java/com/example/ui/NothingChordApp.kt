@@ -869,6 +869,9 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
             }
         }
 
+        // Spotify mode only analyses a song's beat map while the deck is actually on screen.
+        LaunchedEffect(uiState.isFullPlayerOpen) { viewModel.setPlayerDeckVisible(uiState.isFullPlayerOpen) }
+
         // Full-Screen Immersive Nchord Deck (collects 12Hz audioState strictly inside this scope!)
         AnimatedVisibility(
             visible = uiState.isFullPlayerOpen && hasActiveTrack,

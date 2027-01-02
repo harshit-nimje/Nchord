@@ -1309,6 +1309,18 @@ class NothingMusicRepository(
 
     suspend fun clearAllUnplayable() = prefsStore.clearAllUnplayable()
 
+    /**
+     * A cheap copy of [track] used only to analyse its beat map (Spotify mode, where our player
+     * never gets the audio). Data Saver keeps the download small; nothing is played from it.
+     */
+    suspend fun resolveAnalysisStream(track: TrackItem): ResolvedStreamResult? =
+        runCatching {
+            FullStreamEngine.resolveFullLengthStream(
+                track = track,
+                qualityTier = AudioQualityTier.DATA_SAVER
+            )
+        }.getOrNull()?.takeIf { !it.url.isNullOrBlank() }
+
     suspend fun prewarmTrackStream(track: TrackItem) {
         if (track.sourceType == AudioSourceType.LOCAL_FILE) return
         if (isTrackDownloadedOffline(track.id)) return
