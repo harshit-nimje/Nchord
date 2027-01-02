@@ -287,8 +287,7 @@ fun DiscoverScreen(
                 )
                 val playableFirst = ranked.firstOrNull { tr ->
                     (tr.isPlayable && tr.id !in unplayableTrackIds) ||
-                        tr.id in downloadedTrackIds ||
-                        tr.isDownloaded
+                        tr.id in downloadedTrackIds
                 }
                 playableFirst ?: if (hideUnplayableSongs) null else ranked.firstOrNull()
             }
@@ -327,8 +326,7 @@ fun DiscoverScreen(
         } else {
             uiState.moodTracks.filter { track ->
                 (track.isPlayable && track.id !in unplayableTrackIds) ||
-                    track.id in downloadedTrackIds ||
-                    track.isDownloaded
+                    track.id in downloadedTrackIds
             }
         }
     }
@@ -622,7 +620,7 @@ fun DiscoverScreen(
                 key = { "home_track_${it.id}" },
                 contentType = { "track_row" }
             ) { track ->
-                val isDownloaded = track.id in downloadedTrackIds || track.isDownloaded
+                val isDownloaded = track.id in downloadedTrackIds
                 val isUnplayable = (!track.isPlayable || track.id in unplayableTrackIds) && !isDownloaded
                 NothingTrackRow(
                     track = track,

@@ -2088,24 +2088,14 @@ class NothingChordViewModel(
         lastLyricsDurationMs = track.durationMs
 
         val effectiveQueue = if (contextQueue.isEmpty()) listOf(track) else contextQueue
-        if (com.example.data.remote.PlaybackSources.spotifyOnly) {
-            if (audioEngine.state.value.isPlaying) audioEngine.togglePlayPause()
-            val from = startIndex ?: effectiveQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
-            playTrackJob = viewModelScope.launch {
-                val error = repository.playOnSpotify(effectiveQueue.drop(from))
-                if (error == null) audioEngine.mirrorRemote(track, 0L, track.durationMs, true)
-                com.example.data.remote.PlaybackSources.app?.let { app ->
-                    android.widget.Toast.makeText(app, error ?: "Playing in NChord via Spotify", android.widget.Toast.LENGTH_SHORT).show()
-                }
-            }
-            return
-        }
+        val spotify = com.example.data.remote.PlaybackSources.spotifyOnly
         // Explicit index keeps duplicate queue entries from jumping back to the first copy.
         val idx = startIndex?.takeIf { effectiveQueue.getOrNull(it)?.id == track.id }
             ?: effectiveQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
         val currentSettings = glyphSettings.value
 
-        audioEngine.prepareImmediateFeedback(track, currentSettings.audioQualityTier)
+        if (spotify) audioEngine.prepareRemote(track)
+        else audioEngine.prepareImmediateFeedback(track, currentSettings.audioQualityTier)
         if (!silentFeedback) {
             emitFeedback("Playing • ${track.title}")
         }
@@ -2134,6 +2124,36 @@ class NothingChordViewModel(
                         isLyricsLoading = false
                     )
                 }
+            }
+
+            if (spotify) {
+                val uri = repository.spotifyUri(track)
+                val error = if (uri == null) {
+                    "Couldn't find it on Spotify. Check you're connected"
+                } else {
+                    audioEngine.expectRemote(uri)
+                    repository.playOnSpotify(uri)
+                }
+                if (error != null) {
+                    audioEngine.fail(error)
+                    emitFeedback(error)
+                    return@launch
+                }
+                if (playHistory.lastOrNull()?.id != track.id) {
+                    playHistory.addLast(track)
+                    if (playHistory.size > 200) playHistory.removeFirst()
+                }
+                launch { repository.recordScrobbleAndSync(track, isOfflinePlay = false) }
+                val settings = glyphSettings.value
+                if (order.index == order.tracks.lastIndex && _uiState.value.repeatMode == RepeatModeState.OFF &&
+                    (settings.automixEnabled || settings.endlessFlowEnabled || _uiState.value.flowShuffle)
+                ) {
+                    triggerAutomixExtension(track, playWhenFound = false)
+                }
+                _uiState.value.let { s -> s.queue.getOrNull(s.currentQueueIndex + 1) }?.let { next ->
+                    launch { repository.spotifyUri(next) }
+                }
+                return@launch
             }
 
             var resolved = kotlinx.coroutines.withTimeoutOrNull(8_500L) {
@@ -2332,10 +2352,6 @@ class NothingChordViewModel(
 
     fun togglePlayPause() {
         triggerHaptic()
-        if (com.example.data.remote.PlaybackSources.spotifyOnly) {
-            viewModelScope.launch { repository.toggleSpotify() }
-            return
-        }
         if (audioEngine.state.value.errorMessage != null) {
             val s = _uiState.value
             s.queue.getOrNull(s.currentQueueIndex)?.let {
@@ -2347,21 +2363,11 @@ class NothingChordViewModel(
     }
 
     fun seekToPosition(positionMs: Long) {
-        if (com.example.data.remote.PlaybackSources.spotifyOnly) {
-            val s = audioEngine.state.value
-            audioEngine.mirrorRemote(null, positionMs, s.durationMs, s.isPlaying)
-            viewModelScope.launch { repository.seekSpotify(positionMs) }
-            return
-        }
         triggerHaptic()
         audioEngine.seekTo(positionMs)
     }
 
     fun skipNext() {
-        if (com.example.data.remote.PlaybackSources.spotifyOnly) {
-            viewModelScope.launch { repository.skipSpotify(true) }
-            return
-        }
         triggerHaptic()
         val state = _uiState.value
         val q = state.queue
@@ -2371,7 +2377,7 @@ class NothingChordViewModel(
 
         fun isPlayableCandidate(index: Int): Boolean {
             val item = q[index]
-            return (item.isPlayable && item.id !in unplayable) || item.id in downloaded || item.isDownloaded
+            return (item.isPlayable && item.id !in unplayable) || item.id in downloaded
         }
 
         // Queued songs beat shuffle.
@@ -2410,10 +2416,6 @@ class NothingChordViewModel(
     }
 
     fun skipPrevious() {
-        if (com.example.data.remote.PlaybackSources.spotifyOnly) {
-            viewModelScope.launch { repository.skipSpotify(false) }
-            return
-        }
         triggerHaptic()
         if (audioState.value.currentPositionMs > 3_500L) {
             audioEngine.seekTo(0L)
@@ -2422,7 +2424,7 @@ class NothingChordViewModel(
         val state = _uiState.value
         val current = state.queue.getOrNull(state.currentQueueIndex) ?: return
         while (playHistory.lastOrNull()?.id == current.id) playHistory.removeLast()
-        val previous = playHistory.lastOrNull()
+        val previous = playHistory.lastOrNull() ?: state.queue.getOrNull(state.currentQueueIndex - 1)
         if (previous == null) {
             audioEngine.seekTo(0L)
             return
@@ -2941,18 +2943,6 @@ class NothingChordViewModel(
                     return NothingChordViewModel(appCtx, repo, engine) as T
                 }
             }
-    }
-
-    /** Polled while the app is on screen so the player follows Spotify. */
-    suspend fun syncSpotifyPlayer() {
-        if (!com.example.data.remote.PlaybackSources.spotifyOnly) return
-        val remote = repository.spotifyState() ?: return
-        val item = remote.item ?: return
-        val match = _uiState.value.queue.firstOrNull { it.title.equals(item.name, ignoreCase = true) }
-        audioEngine.mirrorRemote(
-            match, remote.progressMs ?: 0L,
-            item.durationMs ?: audioEngine.state.value.durationMs, remote.isPlaying == true
-        )
     }
 
     suspend fun spotifyLive(range: String) = repository.spotifyLive(range)

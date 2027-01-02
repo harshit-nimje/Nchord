@@ -308,12 +308,12 @@ enum class PlayerThemeMode(
 ) {
     AURA_GLOW(
         id = "aura_glow",
-        title = "Aura Glow",
+        title = "Classic",
         subtitle = "Auris / Apple Music style • Vibrant dynamic album art halo & frosted glass"
     ),
     NOTHING_MATRIX(
         id = "nothing_matrix",
-        title = "Nothing Matrix",
+        title = "Nothing Vinyl",
         subtitle = "Iconic monochrome dot-matrix vinyl platter & 6-band hardware FFT LEDs"
     );
 

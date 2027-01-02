@@ -250,7 +250,7 @@ fun SourcesAndGlyphScreen(
                             )
                         }
                         ToggleRow("Loudness normalisation", "Evens out volume between songs", settings.loudnessEnabled, onToggleLoudness, "switch_loudness")
-                        ToggleRow("Spatial audio", "Widens the stereo image. An effect, not Dolby Atmos", settings.spatialEnabled, onToggleSpatial, "switch_spatial")
+                        ToggleRow("Spatial audio", "Wider stage for headphones. Not Dolby Atmos, not on Spotify", settings.spatialEnabled, onToggleSpatial, "switch_spatial")
                         ToggleRow("Like on swipe right", "Also adds the song to Liked", settings.swipeRightAddsToLiked, onToggleSwipeRightAddsToLiked, "switch_swipe_right_liked")
                         ToggleRow("Hide unplayable songs", "Instead of dimming them", settings.hideUnplayableSongs, onToggleHideUnplayable, "switch_hide_unplayable")
                         NavRow(

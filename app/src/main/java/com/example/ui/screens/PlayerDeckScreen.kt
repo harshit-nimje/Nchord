@@ -1,5 +1,12 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import kotlin.math.roundToInt
 import androidx.compose.ui.layout.layout
 import android.graphics.drawable.BitmapDrawable
@@ -969,7 +976,7 @@ fun FullScreenNothingPlayer(
                                         val visibleQueue = remember(uiState.queue, unplayableTrackIds, downloadedTrackIds, hideUnplayableSongs) {
                                             if (!hideUnplayableSongs) uiState.queue
                                             else uiState.queue.filter { q ->
-                                                (q.isPlayable && q.id !in unplayableTrackIds) || q.id in downloadedTrackIds || q.isDownloaded
+                                                (q.isPlayable && q.id !in unplayableTrackIds) || q.id in downloadedTrackIds
                                             }
                                         }
                                         LazyColumn(
@@ -982,7 +989,7 @@ fun FullScreenNothingPlayer(
                                                 key = { idx, item -> "${idx}_${item.id}" },
                                                 contentType = { _, _ -> "queue_track_row" }
                                             ) { _, qTrack ->
-                                                val isDl = qTrack.id in downloadedTrackIds || qTrack.isDownloaded
+                                                val isDl = qTrack.id in downloadedTrackIds
                                                 val isUnplayable = (!qTrack.isPlayable || qTrack.id in unplayableTrackIds) && !isDl
                                                 NothingTrackRow(
                                                     track = qTrack,
@@ -1194,7 +1201,7 @@ fun FullScreenNothingPlayer(
                             }
 
                             if (onToggleDownloadTrack != null) {
-                                val isTrackDownloaded = track.id in downloadedTrackIds || track.isDownloaded
+                                val isTrackDownloaded = track.id in downloadedTrackIds
                                 val isTrackDownloading = downloadProgress.containsKey(track.id)
                                 IconButton(
                                     onClick = { onToggleDownloadTrack(track) },
@@ -1265,7 +1272,8 @@ fun FullScreenNothingPlayer(
                             lyrics = uiState.lyrics,
                             offsetMs = uiState.lyricsOffsetMs,
                             fallbackAudioState = audioState,
-                            liveAudioStateFlow = liveAudioStateFlow
+                            liveAudioStateFlow = liveAudioStateFlow,
+                            onClick = { coroutineScope.launch { pagerState.animateScrollToPage(2) } }
                         )
 
                         Spacer(modifier = Modifier.height(8.dp))
@@ -1430,7 +1438,8 @@ private fun rememberLivePlaybackPositionMs(
     val latestSpeed by rememberUpdatedState(audioState.playbackSpeed)
     val latestIsBuffering by rememberUpdatedState(audioState.isBuffering)
 
-    LaunchedEffect(audioState.isPlaying, trackId, active) {
+    val pausedAt = if (audioState.isPlaying) 0L else audioState.currentPositionMs
+    LaunchedEffect(audioState.isPlaying, trackId, active, pausedAt) {
         if (!active || !audioState.isPlaying) {
             livePositionMs = latestAnchorPos
             return@LaunchedEffect
@@ -1509,6 +1518,7 @@ private fun LivePlayerBackdropStage(
         artPulse = artPulse,
         staticCutoffYPx = staticCutoffYPx,
         onFrameRendered = onFrameRendered,
+        gooey = com.example.data.remote.PlaybackSources.spotifyOnly,
         modifier = Modifier.fillMaxSize()
     )
 }
@@ -1560,7 +1570,8 @@ private fun ActiveLyricLine(
     lyrics: List<LyricLine>,
     offsetMs: Long,
     fallbackAudioState: AudioEngineState,
-    liveAudioStateFlow: StateFlow<AudioEngineState>?
+    liveAudioStateFlow: StateFlow<AudioEngineState>?,
+    onClick: () -> Unit
 ) {
     if (lyrics.isEmpty() || !lyrics.first().isSynced) return
     val audio = if (liveAudioStateFlow != null) {
@@ -1573,20 +1584,39 @@ private fun ActiveLyricLine(
     val effective = (positionMs + offsetMs + 150L).coerceAtLeast(0L)
     val index = lyrics.indexOfLast { it.timestampMs <= effective }
     val line = lyrics.getOrNull(index)
-    androidx.compose.animation.Crossfade(line?.text ?: "♪", animationSpec = androidx.compose.animation.core.tween(120, easing = com.example.ui.theme.SoftEase), label = "lyric") { words ->
-    Text(
-        text = words,
-        style = MaterialTheme.typography.titleMedium.copy(
-            fontFamily = LyricsFontFamily,
-            fontWeight = FontWeight.Medium
-        ),
-        color = MaterialTheme.colorScheme.onBackground,
-        maxLines = 2,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("active_lyric_line")
-    )
+    val ink = MaterialTheme.colorScheme.onBackground
+    // Old line lifts away, the new one surfaces word by word.
+    AnimatedContent(
+        targetState = index to (line?.text?.takeIf { it.isNotBlank() } ?: "♪"),
+        transitionSpec = {
+            fadeIn(tween(1)) togetherWith (fadeOut(tween(160)) + slideOutVertically(tween(220)) { -it / 2 })
+        },
+        label = "lyric",
+        modifier = Modifier.fillMaxWidth().clickable(onClickLabel = "Open lyrics", onClick = onClick)
+    ) { (_, text) ->
+        val words = remember(text) { text.split(" ") }
+        val reveal = remember { Animatable(0f) }
+        LaunchedEffect(Unit) {
+            reveal.animateTo(1f, tween((words.size * 90).coerceIn(250, 700), easing = LinearEasing))
+        }
+        Text(
+            text = buildAnnotatedString {
+                words.forEachIndexed { i, word ->
+                    val alpha = ((reveal.value * (words.size + 1) - i) / 2f).coerceIn(0f, 1f)
+                    withStyle(SpanStyle(color = ink.copy(alpha = alpha))) { append(word) }
+                    if (i < words.lastIndex) append(" ")
+                }
+            },
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontFamily = LyricsFontFamily,
+                fontWeight = FontWeight.Medium
+            ),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("active_lyric_line")
+        )
     }
     Spacer(Modifier.height(12.dp))
 }

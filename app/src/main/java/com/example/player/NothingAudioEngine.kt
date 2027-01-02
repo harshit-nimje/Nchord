@@ -373,15 +373,70 @@ class NothingAudioEngine(private val context: Context) {
         )
     }
 
-    /** Shows what Spotify is playing in the in-app player. The local player stays paused. */
-    fun mirrorRemote(track: com.example.data.model.TrackItem?, positionMs: Long, durationMs: Long, playing: Boolean) {
+    // ---- Spotify backend: same state and controls, audio lives in SpotifyWebPlayer ----
+    private var isRemote = false
+    private var remoteUri: String? = null
+    private var remoteEnded = false
+    private var remoteAnchorMs = 0L
+    private var remoteAnchorAt = 0L
+
+    /** Instant feedback for a Spotify play; the SDK's state events take over from here. */
+    fun prepareRemote(track: TrackItem) {
+        prepareImmediateFeedback(track)
+        isRemote = true
+        remoteEnded = false
+        _state.value = _state.value.copy(playbackSpeed = 1f, beatMap = null, durationMs = track.durationMs)
+    }
+
+    /** Only events for this uri count, so late events from the previous song are ignored. */
+    fun expectRemote(uri: String) {
+        remoteUri = uri
+        com.example.player.SpotifyWebPlayer.onState = { s -> engineScope.launch { onRemoteState(s) } }
+    }
+
+    private fun onRemoteState(s: SpotifyWebPlayer.State) {
+        if (!isRemote || s.uri != remoteUri) return
+        val now = _state.value
+        if (now.isBuffering && s.paused && s.positionMs == 0L) return
+        val duration = s.durationMs.takeIf { it > 0L } ?: now.durationMs
+        if (s.paused && s.positionMs == 0L && now.isPlaying && !remoteEnded &&
+            (s.ended || now.currentPositionMs > duration - 3_000L)
+        ) {
+            remoteEnded = true
+            setRemote(false, duration, duration)
+            onTrackEnded?.invoke()
+            return
+        }
+        if (remoteEnded && s.paused) return
+        if (pauseRequested && !s.paused) {
+            pauseRequested = false
+            SpotifyWebPlayer.command("pause")
+            setRemote(false, s.positionMs, duration)
+            return
+        }
+        setRemote(!s.paused, s.positionMs, duration)
+    }
+
+    private fun setRemote(playing: Boolean, positionMs: Long, durationMs: Long = _state.value.durationMs) {
+        val changed = playing != _state.value.isPlaying || _state.value.isBuffering
+        remoteAnchorMs = positionMs
+        remoteAnchorAt = SystemClock.elapsedRealtime()
         _state.value = _state.value.copy(
-            currentTrack = track ?: _state.value.currentTrack,
-            currentPositionMs = positionMs,
-            durationMs = durationMs,
-            isPlaying = playing,
-            isBuffering = false
+            isPlaying = playing, isBuffering = false, currentPositionMs = positionMs,
+            durationMs = durationMs, errorMessage = null
         )
+        progressJob?.cancel()
+        if (playing) progressJob = engineScope.launch {
+            while (isActive) {
+                delay(250L)
+                val at = remoteAnchorMs + SystemClock.elapsedRealtime() - remoteAnchorAt
+                _state.value = _state.value.copy(currentPositionMs = at.coerceAtMost(_state.value.durationMs))
+            }
+        }
+        if (changed) {
+            if (playing) { holdLocks(); registerBecomingNoisyReceiver() } else dropLocks()
+        }
+        syncSystemMediaSession(_state.value.currentTrack, playing, positionMs, durationMs, publishNotification = changed)
     }
 
     fun playTrack(
@@ -859,6 +914,10 @@ class NothingAudioEngine(private val context: Context) {
     }
 
     private fun pauseInternal(abandonFocus: Boolean, clearResumeFlag: Boolean) {
+        if (isRemote) {
+            if (_state.value.isPlaying) togglePlayPause()
+            return
+        }
         val mp = player ?: return
         if (clearResumeFlag) {
             resumeOnFocusGain = false
@@ -961,6 +1020,18 @@ class NothingAudioEngine(private val context: Context) {
     }
 
     fun togglePlayPause(): Boolean {
+        if (isRemote) {
+            val now = _state.value
+            if (now.isBuffering) {
+                pauseRequested = !pauseRequested
+                return false
+            }
+            val play = !now.isPlaying
+            if (play) remoteEnded = false
+            SpotifyWebPlayer.command(if (play) "resume" else "pause")
+            setRemote(play, now.currentPositionMs)
+            return play
+        }
         if (!isPrepared) {
             // Still loading: remember the intent instead of dropping the tap.
             if (_state.value.isBuffering) pauseRequested = !pauseRequested
@@ -981,6 +1052,12 @@ class NothingAudioEngine(private val context: Context) {
     fun seekTo(positionMs: Long) {
         val dur = _state.value.durationMs.coerceAtLeast(1L)
         val target = positionMs.coerceIn(0L, dur)
+        if (isRemote) {
+            remoteEnded = false
+            SpotifyWebPlayer.command("seek", target)
+            setRemote(_state.value.isPlaying, target)
+            return
+        }
         pendingSeekTargetMs = target
         pendingSeekDeadlineElapsedMs = SystemClock.elapsedRealtime() + 1_100L
         _state.value = _state.value.copy(currentPositionMs = target)
@@ -1137,6 +1214,11 @@ class NothingAudioEngine(private val context: Context) {
     }
 
     private fun releasePlayerOnly() {
+        if (isRemote) {
+            SpotifyWebPlayer.command("pause")
+            isRemote = false
+            remoteUri = null
+        }
         upgradeJob?.cancel()
         isPrepared = false
         prepareWatchdogJob?.cancel()
@@ -1152,6 +1234,7 @@ class NothingAudioEngine(private val context: Context) {
     }
 
     fun release() {
+        if (isRemote) SpotifyWebPlayer.command("pause")
         activeSessionToken++
         isPrepared = false
         dropLocks()

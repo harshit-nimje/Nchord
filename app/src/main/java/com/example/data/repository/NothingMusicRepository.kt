@@ -258,30 +258,38 @@ class NothingMusicRepository(
         )
     }
 
-    /** Starts the tracks on a Spotify Connect device. Returns an error message, or null. */
-    // Off the main thread: the track lookup below is a blocking call, which Android refuses there.
-    suspend fun playOnSpotify(tracks: List<TrackItem>): String? = withContext(Dispatchers.IO) { try {
+    private val spotifyUris = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** Cached, and warmed for the next song, so a tap does not wait on a search. */
+    suspend fun spotifyUri(track: TrackItem): String? = spotifyUris[track.id] ?: withContext(Dispatchers.IO) {
+        val bearer = getValidSpotifyBearer() ?: return@withContext null
+        resolveSpotifyTrackIdIfNeeded(track, bearer)?.let { "spotify:track:$it" }?.also { spotifyUris[track.id] = it }
+    }
+
+    /** Starts one song on NChord's own Spotify device; the app owns the queue. Error message, or null. */
+    suspend fun playOnSpotify(uri: String): String? = withContext(Dispatchers.IO) { try {
         val bearer = getValidSpotifyBearer()
-        if (bearer == null) "Connect Spotify first" else {
-            val uris = tracks.take(5).mapNotNull { resolveSpotifyTrackIdIfNeeded(it, bearer) }.map { "spotify:track:$it" }
-            if (uris.isEmpty()) "Not found on Spotify" else {
-                // NChord is its own Connect device; the Spotify app is never launched.
-                val device = com.example.data.remote.PlaybackSources.app?.let { app ->
-                    com.example.player.SpotifyWebPlayer.deviceId(app) { getValidSpotifyBearer() }
-                }
-                if (device == null) {
-                    "In-app Spotify needs Premium. Reconnect Spotify once to allow streaming"
-                } else {
-                    var reply = spotifyWebApi.playUris(bearer, mapOf("uris" to uris), device)
-                    // A brand-new device can take a moment to register.
-                    if (reply.code() == 404) {
-                        kotlinx.coroutines.delay(1500)
-                        reply = spotifyWebApi.playUris(bearer, mapOf("uris" to uris), device)
-                    }
-                    if (reply.isSuccessful) null
-                    else spotifyPlayError(reply.code(), reply.errorBody()?.string().orEmpty())
-                }
+        val app = com.example.data.remote.PlaybackSources.app
+        suspend fun device() = app?.let { com.example.player.SpotifyWebPlayer.deviceId(it) { getValidSpotifyBearer() } }
+        var id = device()
+        if (bearer == null) "Connect Spotify first"
+        else if (id == null) "In-app Spotify needs Premium. Reconnect Spotify once to allow streaming"
+        else {
+            val body = mapOf("uris" to listOf(uri))
+            var reply = spotifyWebApi.playUris(bearer, body, id)
+            // A brand-new device can take a moment to register.
+            if (reply.code() == 404) {
+                kotlinx.coroutines.delay(1500)
+                reply = spotifyWebApi.playUris(bearer, body, id)
             }
+            // Still unknown: the device went stale, so connect a fresh one.
+            if (reply.code() == 404) {
+                withContext(Dispatchers.Main) { com.example.player.SpotifyWebPlayer.reset() }
+                id = device()
+                if (id != null) reply = spotifyWebApi.playUris(bearer, body, id)
+            }
+            if (reply.isSuccessful) null
+            else spotifyPlayError(reply.code(), reply.errorBody()?.string().orEmpty())
         }
     } catch (e: kotlinx.coroutines.CancellationException) { throw e }
     catch (e: Exception) { "Spotify playback failed" } }
@@ -294,29 +302,6 @@ class NothingMusicRepository(
             code == 401 || message.contains("scope", true) -> "Disconnect and reconnect Spotify to allow playback"
             else -> "Spotify: ${message.ifBlank { "error $code" }}"
         }
-    }
-
-    suspend fun spotifyState() = spotifyCall { spotifyWebApi.getPlaybackState(it).body() }
-
-    suspend fun <T> spotifyCall(block: suspend (String) -> T): T? {
-        val bearer = getValidSpotifyBearer() ?: return null
-        return try { block(bearer) }
-        catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (e: Exception) { null }
-    }
-
-    suspend fun seekSpotify(ms: Long) = spotifyCall { spotifyWebApi.seekRemote(it, ms) }
-    suspend fun skipSpotify(next: Boolean) = spotifyCall {
-        if (next) spotifyWebApi.skipNextRemote(it) else spotifyWebApi.skipPreviousRemote(it)
-    }
-
-    suspend fun toggleSpotify() {
-        val bearer = getValidSpotifyBearer() ?: return
-        try {
-            if (spotifyWebApi.getPlaybackState(bearer).body()?.isPlaying == true) spotifyWebApi.pauseRemote(bearer)
-            else spotifyWebApi.resumeRemote(bearer)
-        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
-        catch (e: Exception) { }
     }
 
     private suspend fun getValidSpotifyBearer(): String? {

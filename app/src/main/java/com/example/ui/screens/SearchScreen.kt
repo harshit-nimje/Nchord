@@ -244,8 +244,7 @@ fun SearchScreen(
             } else {
                 uiState.searchResults.filter { track ->
                     (track.isPlayable && track.id !in unplayableTrackIds) ||
-                        track.id in downloadedTrackIds ||
-                        track.isDownloaded
+                        track.id in downloadedTrackIds
                 }
             }
         }
@@ -450,7 +449,7 @@ fun SearchScreen(
                         val topMatch = partitionedSongs.topMatch
                         if (topMatch != null) {
                             item(key = "top_match_${topMatch.id}", contentType = "search_top_match") {
-                                val topDownloaded = topMatch.id in downloadedTrackIds || topMatch.isDownloaded
+                                val topDownloaded = topMatch.id in downloadedTrackIds
                                 val topUnplayable = (!topMatch.isPlayable || topMatch.id in unplayableTrackIds) && !topDownloaded
                                 SearchTopMatchOriginalCard(
                                     track = topMatch,
@@ -527,7 +526,7 @@ fun SearchScreen(
                             key = { idx, t -> "song_${t.id}_$idx" },
                             contentType = { _, _ -> "track_row" }
                         ) { _, track ->
-                            val isDownloaded = track.id in downloadedTrackIds || track.isDownloaded
+                            val isDownloaded = track.id in downloadedTrackIds
                             val isUnplayable = (!track.isPlayable || track.id in unplayableTrackIds) && !isDownloaded
                             NothingTrackRow(
                                 track = track,

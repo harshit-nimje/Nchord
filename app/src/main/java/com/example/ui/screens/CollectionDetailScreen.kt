@@ -124,16 +124,14 @@ fun CollectionDetailScreen(
         } else {
             page.tracks.filter { track ->
                 (track.isPlayable && track.id !in unplayableTrackIds) ||
-                    track.id in downloadedTrackIds ||
-                    track.isDownloaded
+                    track.id in downloadedTrackIds
             }
         }
     }
     val playableTracks = remember(displayedTracks, unplayableTrackIds, downloadedTrackIds) {
         displayedTracks.filter { track ->
             (track.isPlayable && track.id !in unplayableTrackIds) ||
-                track.id in downloadedTrackIds ||
-                track.isDownloaded
+                track.id in downloadedTrackIds
         }
     }
 
@@ -675,7 +673,7 @@ fun CollectionDetailScreen(
                         }
                     }
                 } else {
-                    val isDownloaded = track.id in downloadedTrackIds || track.isDownloaded
+                    val isDownloaded = track.id in downloadedTrackIds
                     val isUnplayable = (!track.isPlayable || track.id in unplayableTrackIds) && !isDownloaded
                     NothingTrackRow(
                         track = track,

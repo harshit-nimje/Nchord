@@ -7,6 +7,7 @@ import androidx.compose.runtime.MutableFloatState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -17,11 +18,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import com.example.domain.BeatMap
 import kotlin.math.abs
+import kotlin.random.Random
 import kotlin.math.sin
 import kotlin.math.sqrt
 
 private const val RIPPLE_MS = 1_800L
 private const val PULSE_MS = 160L
+private const val GOO_BLOBS = 6
 
 /**
  * A quiet dot ocean. Slow swells all the time; each real drum hit sends one ripple off the cover's edge.
@@ -41,7 +44,9 @@ fun NothingParticleMatrixBackdrop(
     modifier: Modifier = Modifier,
     artHalfPx: Float = 0f,
     artCornerPx: Float = 0f,
-    artPulse: MutableFloatState? = null
+    artPulse: MutableFloatState? = null,
+    /** No audio to analyse (Spotify): slow blobs drift through the dots instead of beat ripples. */
+    gooey: Boolean = false
 ) {
     val alpha by animateFloatAsState(if (visible) 1f else 0f, label = "ocean")
     var songMs by remember { mutableLongStateOf(positionMs) }
@@ -50,10 +55,27 @@ fun NothingParticleMatrixBackdrop(
     val onFrame by rememberUpdatedState(onFrameRendered)
     val map by rememberUpdatedState(beatMap)
 
-    LaunchedEffect(isPlaying, visible) {
+    // Its own clock, so seeks and track changes never make the blobs jump; pause holds the shape.
+    var gooSeconds by remember { mutableFloatStateOf(0f) }
+    val phase = remember { FloatArray(GOO_BLOBS * 3) { Random.nextFloat() * 6.283f } }
+
+    LaunchedEffect(isPlaying, visible, gooey) {
+        if (!gooey || !isPlaying || !visible) return@LaunchedEffect
+        var last = -1L
+        var frames = 0
+        while (true) {
+            withFrameMillis { now ->
+                if (last >= 0L) gooSeconds += (now - last).coerceAtMost(100L) / 1000f
+                last = now
+                if (++frames % 3 == 0) onFrame?.invoke()
+            }
+        }
+    }
+
+    LaunchedEffect(isPlaying, visible, gooey) {
         songMs = position
         artPulse?.floatValue = 0f
-        if (!isPlaying || !visible) return@LaunchedEffect
+        if (gooey || !isPlaying || !visible) return@LaunchedEffect
         var anchorPosition = position
         var anchorFrame = -1L
         var frames = 0
@@ -95,6 +117,18 @@ fun NothingParticleMatrixBackdrop(
             loud += (l[0] + l[1] + l[2]) / 18f
         }
 
+        // x, y, radius squared per blob. Unrelated speeds, so the pattern never visibly repeats.
+        val blobs = if (!gooey) null else FloatArray(GOO_BLOBS * 3).also { b ->
+            val g = gooSeconds
+            for (i in 0 until GOO_BLOBS) {
+                val j = i * 3
+                b[j] = size.width * (0.5f + 0.46f * sin(g * (0.11f + i * 0.023f) + phase[j]))
+                b[j + 1] = cutoff * (0.5f + 0.48f * sin(g * (0.083f + i * 0.017f) + phase[j + 1]))
+                val r = (58f + 18f * sin(g * 0.21f + phase[j + 2])) * density
+                b[j + 2] = r * r
+            }
+        }
+
         var y = gap / 2f
         while (y < size.height) {
             val fade = ((cutoff - y) / (60f * density)).coerceIn(0f, 1f)
@@ -121,7 +155,23 @@ fun NothingParticleMatrixBackdrop(
                     }
                     ripple = ripple.coerceAtMost(1f)
                 }
-                drawCircle(
+                if (blobs != null) {
+                    // Metaball field: neighbouring blobs merge and stretch apart like liquid.
+                    var field = 0f
+                    for (j in blobs.indices step 3) {
+                        val dx = x - blobs[j]
+                        val dy = y - blobs[j + 1]
+                        field += blobs[j + 2] / (dx * dx + dy * dy + 1f)
+                    }
+                    val edge = ((field - 0.75f) / 0.8f).coerceIn(0f, 1f)
+                    val goo = edge * edge * (3f - 2f * edge) * fade
+                    drawCircle(
+                        color = accentColor,
+                        radius = (1.4f + goo * 2.8f) * density,
+                        center = Offset(x, y),
+                        alpha = alpha * (0.11f + goo * 0.45f)
+                    )
+                } else drawCircle(
                     color = accentColor,
                     radius = (1.4f + swell * (0.5f + loud * 1.1f) * fade + ripple * 2.4f * fade) * density,
                     center = Offset(x, y),

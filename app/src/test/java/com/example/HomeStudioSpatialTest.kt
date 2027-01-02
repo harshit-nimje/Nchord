@@ -31,6 +31,8 @@ class HomeStudioSpatialTest {
         assertTrue(run(50.0, 0.5f, -0.5f).first < 0.05f)
         assertTrue(run(2000.0, 0.3f, -0.3f).first > 0.3f)
         assertTrue(run(90.0, 1f, 1f).second <= 0.971f)
+        // A centred (mono) source must still get some width.
+        assertTrue(run(1000.0, 0.3f, 0.3f).first > 0.03f)
     }
 
     @Test

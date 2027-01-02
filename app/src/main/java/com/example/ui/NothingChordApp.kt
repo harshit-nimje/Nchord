@@ -198,15 +198,6 @@ private val DOCK_ITEMS = listOf(
 
 @Composable
 fun NothingChordApp(viewModel: NothingChordViewModel) {
-    val spotifyLifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    androidx.compose.runtime.LaunchedEffect(spotifyLifecycle) {
-        spotifyLifecycle.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
-            while (true) {
-                viewModel.syncSpotifyPlayer()
-                kotlinx.coroutines.delay(3000)
-            }
-        }
-    }
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val bannerAudioState by viewModel.playbackBannerState.collectAsStateWithLifecycle()
@@ -472,7 +463,7 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
             } else null,
             onToggleAudioStats = { showAudioStatsHud = !showAudioStatsHud },
             isSaved = menuTrack.id in savedIds,
-            isDownloaded = menuTrack.id in downloadedTrackIds || menuTrack.isDownloaded,
+            isDownloaded = menuTrack.id in downloadedTrackIds,
             isDownloading = downloadProgress.containsKey(menuTrack.id),
             downloadProgress = downloadProgress[menuTrack.id],
             sleepTimerRemainingMinutes = uiState.sleepTimerRemainingMinutes,
@@ -931,7 +922,7 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
                 onCycleRepeat = { viewModel.cycleRepeatMode() },
                 onToggleSave = { viewModel.toggleSaveTrack(it) },
                 onToggleDownloadTrack = { tr ->
-                    if (tr.id in downloadedTrackIds || tr.isDownloaded) {
+                    if (tr.id in downloadedTrackIds) {
                         viewModel.removeOfflineDownload(tr)
                     } else {
                         viewModel.downloadTrackOffline(tr)

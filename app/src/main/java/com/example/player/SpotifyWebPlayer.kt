@@ -21,6 +21,16 @@ object SpotifyWebPlayer {
     private var web: WebView? = null
     private var device = CompletableDeferred<String?>()
 
+    class State(val uri: String, val paused: Boolean, val positionMs: Long, val durationMs: Long, val ended: Boolean)
+
+    /** Pushed by the SDK on every change, on the bridge thread. */
+    @Volatile var onState: ((State) -> Unit)? = null
+
+    /** "pause", "resume" or "seek". Handled by the SDK on the device, no Web API round trip. Main thread only. */
+    fun command(name: String, ms: Long = 0L) {
+        web?.evaluateJavascript("window.nc && window.nc('$name', $ms)", null)
+    }
+
     @Volatile private var token: suspend () -> String? = { null }
 
     /** The in-app device id, starting the player on first use. Null when Spotify refuses it. */
@@ -32,7 +42,7 @@ object SpotifyWebPlayer {
         return id
     }
 
-    private fun reset() {
+    fun reset() {
         web?.destroy()
         web = null
         device = CompletableDeferred()
@@ -70,6 +80,15 @@ object SpotifyWebPlayer {
         fun ready(id: String) { device.complete(id) }
 
         @JavascriptInterface
+        fun state(uri: String, paused: Boolean, position: Double, duration: Double, ended: Boolean) {
+            onState?.invoke(State(uri, paused, position.toLong(), duration.toLong(), ended))
+        }
+
+        /** The device dropped: forget it so the next play connects again. */
+        @JavascriptInterface
+        fun lost() { android.os.Handler(android.os.Looper.getMainLooper()).post { reset() } }
+
+        @JavascriptInterface
         fun failed(reason: String) {
             android.util.Log.w("SpotifyWebPlayer", reason)
             device.complete(null)
@@ -83,6 +102,18 @@ window.onSpotifyWebPlaybackSDKReady = function () {
   ['initialization_error', 'authentication_error', 'account_error'].forEach(function (n) {
     p.addListener(n, function (e) { NChord.failed(n + ': ' + e.message); });
   });
+  p.addListener('not_ready', function () { NChord.lost(); });
+  p.addListener('player_state_changed', function (s) {
+    if (!s) return;
+    var t = s.track_window.current_track;
+    var ended = s.paused && s.position === 0 && s.track_window.previous_tracks.some(function (x) { return x.uri === t.uri; });
+    NChord.state((t.linked_from && t.linked_from.uri) || t.uri, s.paused, s.position, s.duration, ended);
+  });
+  window.nc = function (name, ms) {
+    if (name === 'pause') p.pause();
+    if (name === 'resume') p.resume();
+    if (name === 'seek') p.seek(ms);
+  };
   p.activateElement();
   p.connect();
 };

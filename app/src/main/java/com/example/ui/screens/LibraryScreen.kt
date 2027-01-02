@@ -342,8 +342,7 @@ fun LibraryScreen(
                     } else {
                         rawList.filter { track ->
                             (track.isPlayable && track.id !in unplayableTrackIds) ||
-                                track.id in downloadedTrackIds ||
-                                track.isDownloaded
+                                track.id in downloadedTrackIds
                         }
                     }
                 }
@@ -390,7 +389,7 @@ fun LibraryScreen(
                             key = { "${segment}_${it.id}" },
                             contentType = { "track_row" }
                         ) { track ->
-                            val isDownloaded = track.id in downloadedTrackIds || track.isDownloaded
+                            val isDownloaded = track.id in downloadedTrackIds
                             val isUnplayable = (!track.isPlayable || track.id in unplayableTrackIds) &&
                                 !isDownloaded && segment != 4
                             Box(Modifier.animateItem().riseIn()) {
