@@ -2548,10 +2548,10 @@ class NothingChordViewModel(
         analysisJob?.cancel()
         analysisJob = viewModelScope.launch {
             val resolved = repository.resolveAnalysisStream(active) ?: return@launch
-            // Spotify reports its own duration a moment after the play starts. A different
-            // master would put every beat in the wrong place: skip it, stay on the plain field.
-            kotlinx.coroutines.delay(1_200L)
-            val playingDur = audioState.value.durationMs.takeIf { it > 0L } ?: active.durationMs
+            // Spotify's own metadata carries the duration, so the match is checked at once.
+            // A different master would put every beat in the wrong place: skip it.
+            val playingDur = active.durationMs.takeIf { it > 0L }
+                ?: audioState.value.durationMs.takeIf { it > 0L } ?: 0L
             if (playingDur > 0L && kotlin.math.abs(resolved.durationMs - playingDur) > 2_500L) return@launch
             audioEngine.startRemoteAnalysis(active, resolved)
         }

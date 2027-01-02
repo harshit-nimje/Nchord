@@ -93,7 +93,7 @@ internal class TrackAnalyzer(private val context: Context, private val scope: Co
             var analyzer: BeatAnalyzer? = null
             val info = MediaCodec.BufferInfo()
             var inputDone = false
-            var nextPublishUs = 8_000_000L
+            var nextPublishUs = 4_000_000L
             var buffers = 0
             // RMS over the decoded samples: what the loudness stage levels the track to.
             var sumSquares = 0.0
@@ -148,7 +148,7 @@ internal class TrackAnalyzer(private val context: Context, private val scope: Co
                     }
                     decoder.releaseOutputBuffer(out, false)
                     // Decoding a whole file flat out starves the frame thread: breathe a little.
-                    if (++buffers % 64 == 0) delay(4L)
+                    if (++buffers % 128 == 0) delay(2L)
                     val end = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                     if (end || (progressive && info.presentationTimeUs >= nextPublishUs)) {
                         nextPublishUs += 15_000_000L

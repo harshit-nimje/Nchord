@@ -431,9 +431,9 @@ class NothingAudioEngine(private val context: Context) {
         if (!isRemote) return
         val url = resolved.url ?: return
         if (_state.value.currentTrack?.id != track.id) return
-        // One whole pass at the start of the song, no partial maps: nothing decodes while it plays.
+        // Publish the map as it grows (first slice after ~4 s of audio), so the waves start early.
         (analyzer ?: TrackAnalyzer(context.applicationContext, engineScope).also { analyzer = it })
-            .start(track.id, url, resolved.requestHeaders, progressive = false)
+            .start(track.id, url, resolved.requestHeaders)
     }
 
     /** Leaves the deck: stop decoding, the backdrop falls back to the plain field. */
