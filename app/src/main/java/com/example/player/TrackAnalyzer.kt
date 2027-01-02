@@ -17,6 +17,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
@@ -34,15 +35,18 @@ internal class TrackAnalyzer(private val context: Context, private val scope: Co
     /** The map only for [trackKey], so a previous song's beats never land on a new one. */
     fun mapFor(trackKey: String): BeatMap? = if (key == trackKey) current else null
     private var job: Job? = null
+    /** False for a Spotify-mode pass: the map lands once, whole, with no partial publishes. */
+    private var progressive = true
     private val done = object : LinkedHashMap<String, BeatMap>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: Map.Entry<String, BeatMap>) = size > 6
     }
 
     @Synchronized
-    fun start(trackKey: String, url: String, headers: Map<String, String>) {
+    fun start(trackKey: String, url: String, headers: Map<String, String>, progressive: Boolean = true) {
         if (trackKey == key && (job?.isActive == true || current != null)) return
         stop()
         key = trackKey
+        this.progressive = progressive
         synchronized(done) { done[trackKey] }?.let { current = it; return }
         job = scope.launch(Dispatchers.Default) {
             try {
@@ -63,7 +67,7 @@ internal class TrackAnalyzer(private val context: Context, private val scope: Co
         current = null
     }
 
-    private fun CoroutineScope.decode(trackKey: String, url: String, headers: Map<String, String>) {
+    private suspend fun CoroutineScope.decode(trackKey: String, url: String, headers: Map<String, String>) {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -90,6 +94,7 @@ internal class TrackAnalyzer(private val context: Context, private val scope: Co
             val info = MediaCodec.BufferInfo()
             var inputDone = false
             var nextPublishUs = 8_000_000L
+            var buffers = 0
             // RMS over the decoded samples: what the loudness stage levels the track to.
             var sumSquares = 0.0
             var sampleCount = 0L
@@ -142,8 +147,10 @@ internal class TrackAnalyzer(private val context: Context, private val scope: Co
                         }
                     }
                     decoder.releaseOutputBuffer(out, false)
+                    // Decoding a whole file flat out starves the frame thread: breathe a little.
+                    if (++buffers % 64 == 0) delay(4L)
                     val end = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
-                    if (end || info.presentationTimeUs >= nextPublishUs) {
+                    if (end || (progressive && info.presentationTimeUs >= nextPublishUs)) {
                         nextPublishUs += 15_000_000L
                         val map = sink.build()
                         ensureActive()

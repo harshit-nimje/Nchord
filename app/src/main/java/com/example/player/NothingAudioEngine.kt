@@ -402,11 +402,25 @@ class NothingAudioEngine(private val context: Context) {
     private var remoteAnchorAt = 0L
 
     /** Instant feedback for a Spotify play; the SDK's state events take over from here. */
-    fun prepareRemote(track: TrackItem) {
+    fun prepareRemote(track: TrackItem, spotifyPremium: Boolean = true) {
         prepareImmediateFeedback(track)
         isRemote = true
         remoteEnded = false
-        _state.value = _state.value.copy(playbackSpeed = 1f, beatMap = null, durationMs = track.durationMs)
+        // The quality readout is Spotify's own stream, not our analysis copy.
+        _state.value = _state.value.copy(
+            playbackSpeed = 1f,
+            beatMap = null,
+            durationMs = track.durationMs,
+            streamTelemetry = StreamQualityTelemetry(
+                tier = AudioQualityTier.LOSSLESS_LDAC,
+                codecLabel = "Spotify AAC",
+                containerLabel = "Spotify",
+                bitrateKbps = if (spotifyPremium) 320 else 160,
+                sampleRateHz = 44_100,
+                bitDepth = 16,
+                outputRoute = queryHardwareOutputRoute()
+            )
+        )
     }
 
     /**
@@ -417,8 +431,9 @@ class NothingAudioEngine(private val context: Context) {
         if (!isRemote) return
         val url = resolved.url ?: return
         if (_state.value.currentTrack?.id != track.id) return
+        // One whole pass at the start of the song, no partial maps: nothing decodes while it plays.
         (analyzer ?: TrackAnalyzer(context.applicationContext, engineScope).also { analyzer = it })
-            .start(track.id, url, resolved.requestHeaders)
+            .start(track.id, url, resolved.requestHeaders, progressive = false)
     }
 
     /** Leaves the deck: stop decoding, the backdrop falls back to the plain field. */
@@ -466,7 +481,7 @@ class NothingAudioEngine(private val context: Context) {
         progressJob?.cancel()
         if (playing) progressJob = engineScope.launch {
             while (isActive) {
-                delay(100L)
+                delay(250L)
                 val at = remoteAnchorMs + SystemClock.elapsedRealtime() - remoteAnchorAt
                 val pos = at.coerceAtMost(_state.value.durationMs)
                 // Spotify mode: beats come from our own analysis of the same song, in its timeline.

@@ -2150,7 +2150,11 @@ class NothingChordViewModel(
             ?: effectiveQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
         val currentSettings = glyphSettings.value
 
-        if (spotify) audioEngine.prepareRemote(track)
+        if (spotify) {
+            // Spotify's own quality, not our analysis copy: Premium 320k, free 160k.
+            val premium = _uiState.value.spotifyProfile.productTier.equals("premium", ignoreCase = true)
+            audioEngine.prepareRemote(track, spotifyPremium = premium)
+        }
         else audioEngine.prepareImmediateFeedback(track, currentSettings.audioQualityTier)
         if (!silentFeedback) {
             emitFeedback("Playing • ${track.title}")
