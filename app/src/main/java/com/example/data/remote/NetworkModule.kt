@@ -24,7 +24,7 @@ import retrofit2.converter.moshi.MoshiConverterFactory
 object NetworkModule {
     const val SPOTIFY_REDIRECT_URI = "nothingchord://callback"
     const val SPOTIFY_SCOPES =
-        "streaming user-read-private user-read-email user-library-read " +
+        "streaming user-read-private user-read-email user-library-read user-library-modify " +
             "playlist-read-private playlist-read-collaborative " +
             "user-top-read user-read-recently-played user-read-playback-state user-modify-playback-state"
 

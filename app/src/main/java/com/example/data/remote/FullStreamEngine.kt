@@ -704,7 +704,8 @@ object FullStreamEngine {
                             externalSpotifyUri = uri.ifBlank { "spotify:track:$spTrackId" },
                             spotifyTrackId = spTrackId,
                             streamQualityBadge = "SPOTIFY",
-                            isPlayable = embedPlayable
+                            // Spotify's region flag only matters when Spotify is the one streaming.
+                            isPlayable = embedPlayable || !PlaybackSources.spotifyOnly
                         )
                     )
                 }
@@ -830,6 +831,35 @@ object FullStreamEngine {
             pending.remove(job)
         }
         return null
+    }
+
+    /**
+     * The usual upload failed: race other YouTube Music uploads of the same song. Title and artist
+     * must still match, so a different song is never substituted.
+     */
+    suspend fun resolveFromOtherUploads(track: TrackItem, qualityTier: AudioQualityTier): ResolvedStreamResult? {
+        val title = stripEditionNoise(track.title).ifBlank { track.title }
+        val artist = primaryArtistOf(track.artist).ifBlank { track.artist }
+        val ids = withContext(Dispatchers.IO) {
+            runCatching { searchInnerTubeMusic("$title $artist", limit = 12) }.getOrDefault(emptyList())
+                .filter { pickBestCanonicalTrack(listOf(it), track.title, track.artist, minimumScore = 100) != null }
+                .mapNotNull { it.youtubeVideoId }
+                .filter { it != track.youtubeVideoId }
+                .distinct()
+                .take(3)
+        }
+        if (ids.isEmpty()) return null
+        val jobs = ids.map { id ->
+            resolveScope.async {
+                runCatching { extractInnerTubeAudioStream(id, qualityTier, expectedDurationMs = track.durationMs) }.getOrNull()
+            }
+        }
+        return try {
+            withTimeoutOrNull(8_000L) { firstPlayable(*jobs.toTypedArray())?.first }
+                ?.also { cacheStream(track.id, qualityTier, it) }
+        } finally {
+            jobs.forEach { it.cancel() }
+        }
     }
 
     /** User's own add-on link and the built-in FLAC sources, raced. */

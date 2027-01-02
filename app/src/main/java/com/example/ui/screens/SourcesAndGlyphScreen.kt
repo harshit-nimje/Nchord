@@ -1,5 +1,14 @@
 package com.example.ui.screens
 
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.AnimatedContent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
@@ -108,7 +117,8 @@ fun SourcesAndGlyphScreen(
     updateStatus: String? = null,
     onCheckForUpdate: () -> Unit = {},
     onBack: (() -> Unit)? = null,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onPlaybackSourceChanged: (Boolean) -> Unit = {}
 ) {
     if (onBack != null) {
         BackHandler(onBack = onBack)
@@ -145,289 +155,320 @@ fun SourcesAndGlyphScreen(
         )
     }
 
-    LazyColumn(
+    // Swipe sideways to change page: the new one pushes in, the old one drifts back and fades.
+    val swipeThreshold = with(androidx.compose.ui.platform.LocalDensity.current) { 64.dp.toPx() }
+    AnimatedContent(
+        targetState = tab,
+        transitionSpec = {
+            val dir = if (targetState > initialState) 1 else -1
+            val slide = tween<androidx.compose.ui.unit.IntOffset>(320, easing = com.example.ui.theme.SoftEase)
+            (slideInHorizontally(slide) { dir * it } + fadeIn(tween(220))) togetherWith
+                (slideOutHorizontally(slide) { -dir * it / 4 } + fadeOut(tween(220))) using
+                SizeTransform(clip = false)
+        },
         modifier = modifier
             .fillMaxSize()
-            .testTag("sources_hub_list"),
-        contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 8.dp, bottom = 192.dp),
-        verticalArrangement = Arrangement.spacedBy(28.dp)
-    ) {
-        item(key = "header") {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                if (onBack != null) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.08f))
-                            .testTag("account_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back",
-                            tint = MaterialTheme.colorScheme.onBackground
-                        )
+            .pointerInput(Unit) {
+                var total = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { total = 0f },
+                    onHorizontalDrag = { change, amount ->
+                        change.consume()
+                        total += amount
+                    },
+                    onDragEnd = {
+                        if (total <= -swipeThreshold && tab < 2) tab++
+                        else if (total >= swipeThreshold && tab > 0) tab--
                     }
+                )
+            },
+        label = "settings_page"
+    ) { page ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("sources_hub_list"),
+            contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 8.dp, bottom = 192.dp),
+            verticalArrangement = Arrangement.spacedBy(28.dp)
+        ) {
+            item(key = "header") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (onBack != null) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.08f))
+                                .testTag("account_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back",
+                                tint = MaterialTheme.colorScheme.onBackground
+                            )
+                        }
+                    }
+                    Text(
+                        text = "Settings",
+                        style = MaterialTheme.typography.displaySmall,
+                        color = MaterialTheme.colorScheme.onBackground
+                    )
                 }
-                Text(
-                    text = "Settings",
-                    style = MaterialTheme.typography.displaySmall,
-                    color = MaterialTheme.colorScheme.onBackground
+            }
+
+            item(key = "tabs") {
+                SegmentedControl(
+                    options = listOf("Playback", "Accounts", "App"),
+                    selected = tab,
+                    onSelect = { tab = it },
+                    tag = { "settings_tab_$it" }
                 )
             }
-        }
 
-        item(key = "tabs") {
-            SegmentedControl(
-                options = listOf("Playback", "Accounts", "App"),
-                selected = tab,
-                onSelect = { tab = it },
-                tag = { "settings_tab_$it" }
-            )
-        }
-
-        when (tab) {
-            0 -> {
-                item(key = "source") {
-                    SettingsSection("Play music from") {
-                        PlaybackSourcePicker(
-                            spotifyOnly = spotifyOnly,
-                            spotifyConnected = uiState.spotifyProfile.isConnected,
-                            onSelect = {
-                                spotifyOnly = it
-                                PlaybackSources.spotifyOnly = it
-                            },
-                            onConnect = { tab = 1 }
-                        )
+            when (page) {
+                0 -> {
+                    item(key = "source") {
+                        SettingsSection("Play music from") {
+                            PlaybackSourcePicker(
+                                spotifyOnly = spotifyOnly,
+                                spotifyConnected = uiState.spotifyProfile.isConnected,
+                                onSelect = {
+                                    spotifyOnly = it
+                                    PlaybackSources.spotifyOnly = it
+                                    onPlaybackSourceChanged(it)
+                                },
+                                onConnect = { tab = 1 }
+                            )
+                        }
                     }
-                }
 
-                // Quality and add-ons mean nothing while Spotify does the streaming.
-                if (!spotifyOnly) {
-                    item(key = "quality") {
-                        SettingsSection("Streaming quality") {
-                            AudioQualityTier.entries.reversed().forEach { tier ->
-                                ChoiceRow(
-                                    title = tier.title,
-                                    subtitle = tier.bitrateSummary,
-                                    selected = settings.audioQualityTier == tier,
-                                    onClick = { onSelectAudioQuality(tier) },
-                                    tag = "audio_tier_${tier.name}"
-                                )
-                            }
-                            val context = androidx.compose.ui.platform.LocalContext.current
-                            val output = com.example.audio.OutputCapability.current(context)
-                            if (settings.audioQualityTier == AudioQualityTier.LOSSLESS_LDAC) {
-                                val note = if (!output.lossless) {
-                                    "${output.label} can't carry more than 320 kbps — lossless is skipped until the output changes"
-                                } else {
-                                    com.example.data.remote.PlaybackSources.losslessStatus()
+                    // Quality and add-ons mean nothing while Spotify does the streaming.
+                    if (!spotifyOnly) {
+                        item(key = "quality") {
+                            SettingsSection("Streaming quality") {
+                                AudioQualityTier.entries.reversed().forEach { tier ->
+                                    ChoiceRow(
+                                        title = tier.title,
+                                        subtitle = tier.bitrateSummary,
+                                        selected = settings.audioQualityTier == tier,
+                                        onClick = { onSelectAudioQuality(tier) },
+                                        tag = "audio_tier_${tier.name}"
+                                    )
                                 }
+                                val context = androidx.compose.ui.platform.LocalContext.current
+                                val output = com.example.audio.OutputCapability.current(context)
+                                if (settings.audioQualityTier == AudioQualityTier.LOSSLESS_LDAC) {
+                                    val note = if (!output.lossless) {
+                                        "${output.label} can't carry more than 320 kbps — lossless is skipped until the output changes"
+                                    } else {
+                                        com.example.data.remote.PlaybackSources.losslessStatus()
+                                    }
+                                    Text(
+                                        text = note,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    item(key = "listening") {
+                        SettingsSection("Listening") {
+                            ToggleRow(
+                                title = "Autoplay",
+                                subtitle = "Keeps playing similar songs when the queue ends",
+                                checked = settings.automixEnabled || settings.endlessFlowEnabled,
+                                onCheckedChange = {
+                                    onToggleAutomix(it)
+                                    if (!it) onToggleEndlessFlow(false)
+                                },
+                                tag = "switch_automix"
+                            )
+                            if (settings.automixEnabled) {
+                                val fades = listOf(0, 2, 4, 6, 8, 12)
                                 Text(
-                                    text = note,
+                                    text = "Crossfade",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                SegmentedControl(
+                                    options = fades.map { if (it == 0) "Off" else "${it}s" },
+                                    selected = fades.indexOf(settings.automixCrossfadeDurationSec),
+                                    onSelect = { onChangeAutomixCrossfade(fades[it]) },
+                                    tag = { "crossfade_${fades[it]}" }
+                                )
+                            }
+                            ToggleRow("Loudness normalisation", "Evens out volume between songs", settings.loudnessEnabled, onToggleLoudness, "switch_loudness")
+                            ToggleRow("Spatial audio", "Wider stage for headphones. Not Dolby Atmos, not on Spotify", settings.spatialEnabled, onToggleSpatial, "switch_spatial")
+                            ToggleRow("Like on swipe right", "Also adds the song to Liked", settings.swipeRightAddsToLiked, onToggleSwipeRightAddsToLiked, "switch_swipe_right_liked")
+                            ToggleRow("Hide unplayable songs", "Instead of dimming them", settings.hideUnplayableSongs, onToggleHideUnplayable, "switch_hide_unplayable")
+                            NavRow(
+                                title = "Equalizer",
+                                subtitle = "Opens your phone's sound settings",
+                                action = "Open",
+                                onClick = onOpenSystemEqualizer,
+                                tag = "open_system_equalizer_button"
+                            )
+                        }
+                    }
+
+                    if (!spotifyOnly) {
+                        item(key = "advanced") {
+                            AdvancedSources(
+                                relay = settings.customPipedInstance,
+                                onSaveRelay = onUpdatePipedInstance
+                            )
+                        }
+                    }
+                }
+
+                1 -> {
+                    item(key = "google") {
+                        SettingsSection("YouTube & backup") {
+                            androidx.compose.runtime.CompositionLocalProvider(
+                                androidx.compose.material3.LocalContentColor provides androidx.compose.material3.MaterialTheme.colorScheme.onBackground
+                            ) { com.example.ui.components.GoogleAccountCard() }
+                        }
+                    }
+                    item(key = "spotify") {
+                        SettingsSection("Spotify") {
+                            uiState.spotifyStatusBanner?.takeIf { it.isNotBlank() }?.let {
+                                Text(
+                                    text = it,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            if (uiState.spotifyProfile.isConnected) {
+                                ConnectedSpotify(uiState, onSyncSpotify, onDisconnectSpotify)
+                            } else {
+                                SpotifySetup(
+                                    savedClientId = settings.userSpotifyClientId,
+                                    loading = uiState.isSpotifyLoading,
+                                    onSaveClientId = onSaveClientId,
+                                    onConnect = onConnectSpotify,
+                                    onOpenDashboard = onOpenSpotifyDashboard
+                                )
                             }
                         }
                     }
+
+                    item(key = "gemini") {
+                        SettingsSection("Smart search") { GeminiKeyCard() }
+                    }
+
+                    item(key = "scrobbling") {
+                        SettingsSection("Scrobbling") {
+                            val linked = scrobblerState.lastFmConnected || scrobblerState.listenBrainzConnected
+                            NavRow(
+                                title = when {
+                                    scrobblerState.lastFmConnected -> "Last.fm · @${scrobblerState.lastFmUsername}"
+                                    scrobblerState.listenBrainzConnected -> "ListenBrainz · @${scrobblerState.listenBrainzUsername}"
+                                    else -> "Last.fm or ListenBrainz"
+                                },
+                                subtitle = if (linked) {
+                                    "${scrobblerState.remotePlayCount} scrobbles · ${scrobblerState.pendingOfflineScrobbles} waiting to send"
+                                } else {
+                                    "Keep a record of what you play"
+                                },
+                                action = if (linked) "Manage" else "Connect",
+                                onClick = { showScrobblerSheet = true },
+                                tag = "studio_open_scrobbler_button"
+                            )
+                            if (linked) {
+                                NavRow("Sync now", "Send anything still waiting", "Sync", onSyncScrobblerNow, "studio_scrobbler_sync_button")
+                            }
+                        }
+                    }
+
+                    item(key = "library") {
+                        SettingsSection("Library") {
+                            NavRow(
+                                title = "Import a playlist",
+                                subtitle = settings.ytmConnectedPlaylistUrl.ifBlank { "From a YouTube Music or Spotify link" },
+                                action = "Import",
+                                onClick = { showImportUrlDialog = true },
+                                tag = "studio_sync_playlist_url_button"
+                            )
+                        }
+                    }
                 }
 
-                item(key = "listening") {
-                    SettingsSection("Listening") {
-                        ToggleRow(
-                            title = "Autoplay",
-                            subtitle = "Keeps playing similar songs when the queue ends",
-                            checked = settings.automixEnabled || settings.endlessFlowEnabled,
-                            onCheckedChange = {
-                                onToggleAutomix(it)
-                                if (!it) onToggleEndlessFlow(false)
-                            },
-                            tag = "switch_automix"
-                        )
-                        if (settings.automixEnabled) {
-                            val fades = listOf(0, 2, 4, 6, 8, 12)
-                            Text(
-                                text = "Crossfade",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
+                else -> {
+                    item(key = "appearance") {
+                        SettingsSection("Appearance") {
                             SegmentedControl(
-                                options = fades.map { if (it == 0) "Off" else "${it}s" },
-                                selected = fades.indexOf(settings.automixCrossfadeDurationSec),
-                                onSelect = { onChangeAutomixCrossfade(fades[it]) },
-                                tag = { "crossfade_${fades[it]}" }
+                                options = listOf("OLED Dark", "Paper Light"),
+                                selected = if (settings.oledDarkMode) 0 else 1,
+                                onSelect = { onToggleOled(it == 0) },
+                                tag = { if (it == 0) "polarity_oled_button" else "polarity_light_button" }
                             )
-                        }
-                        ToggleRow("Loudness normalisation", "Evens out volume between songs", settings.loudnessEnabled, onToggleLoudness, "switch_loudness")
-                        ToggleRow("Spatial audio", "Wider stage for headphones. Not Dolby Atmos, not on Spotify", settings.spatialEnabled, onToggleSpatial, "switch_spatial")
-                        ToggleRow("Like on swipe right", "Also adds the song to Liked", settings.swipeRightAddsToLiked, onToggleSwipeRightAddsToLiked, "switch_swipe_right_liked")
-                        ToggleRow("Hide unplayable songs", "Instead of dimming them", settings.hideUnplayableSongs, onToggleHideUnplayable, "switch_hide_unplayable")
-                        NavRow(
-                            title = "Equalizer",
-                            subtitle = "Opens your phone's sound settings",
-                            action = "Open",
-                            onClick = onOpenSystemEqualizer,
-                            tag = "open_system_equalizer_button"
-                        )
-                    }
-                }
-
-                if (!spotifyOnly) {
-                    item(key = "advanced") {
-                        AdvancedSources(
-                            relay = settings.customPipedInstance,
-                            onSaveRelay = onUpdatePipedInstance
-                        )
-                    }
-                }
-            }
-
-            1 -> {
-                item(key = "google") {
-                    SettingsSection("YouTube & backup") {
-                        androidx.compose.runtime.CompositionLocalProvider(
-                            androidx.compose.material3.LocalContentColor provides androidx.compose.material3.MaterialTheme.colorScheme.onBackground
-                        ) { com.example.ui.components.GoogleAccountCard() }
-                    }
-                }
-                item(key = "spotify") {
-                    SettingsSection("Spotify") {
-                        uiState.spotifyStatusBanner?.takeIf { it.isNotBlank() }?.let {
                             Text(
-                                text = it,
+                                text = "Player style",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                modifier = Modifier.padding(top = 8.dp)
+                            )
+                            val themes = com.example.data.model.PlayerThemeMode.entries
+                            SegmentedControl(
+                                options = themes.map { it.title },
+                                selected = themes.indexOf(settings.playerTheme),
+                                onSelect = { onSelectPlayerTheme(themes[it]) },
+                                tag = { "player_theme_${themes[it].id}" }
+                            )
+                            ToggleRow("Beat ripples", "Pulses on drum hits. Uses extra data", settings.glyphReactiveLeds, onToggleGlyphReactive, "switch_glyph_reactive")
+                        }
+                    }
+
+                    item(key = "display") {
+                        SettingsSection("Refresh rate") {
+                            val peakHz = LocalPeakDisplayRefreshHz.current
+                            val policies = DisplayRefreshPolicy.entries
+                            SegmentedControl(
+                                options = policies.map {
+                                    if (it == DisplayRefreshPolicy.HIGH && peakHz >= 90) "High · ${peakHz}Hz" else it.label
+                                },
+                                selected = policies.indexOf(settings.displayRefreshPolicy),
+                                onSelect = { onSelectDisplayRefreshPolicy(policies[it]) },
+                                tag = { "refresh_policy_${policies[it].id}" },
+                                modifier = Modifier.testTag("display_refresh_policy_group")
+                            )
+                            Text(
+                                text = settings.displayRefreshPolicy.summary,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        if (uiState.spotifyProfile.isConnected) {
-                            ConnectedSpotify(uiState, onSyncSpotify, onDisconnectSpotify)
-                        } else {
-                            SpotifySetup(
-                                savedClientId = settings.userSpotifyClientId,
-                                loading = uiState.isSpotifyLoading,
-                                onSaveClientId = onSaveClientId,
-                                onConnect = onConnectSpotify,
-                                onOpenDashboard = onOpenSpotifyDashboard
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("display_refresh_active_badge")
                             )
                         }
                     }
-                }
 
-                item(key = "gemini") {
-                    SettingsSection("Smart search") { GeminiKeyCard() }
-                }
-
-                item(key = "scrobbling") {
-                    SettingsSection("Scrobbling") {
-                        val linked = scrobblerState.lastFmConnected || scrobblerState.listenBrainzConnected
-                        NavRow(
-                            title = when {
-                                scrobblerState.lastFmConnected -> "Last.fm · @${scrobblerState.lastFmUsername}"
-                                scrobblerState.listenBrainzConnected -> "ListenBrainz · @${scrobblerState.listenBrainzUsername}"
-                                else -> "Last.fm or ListenBrainz"
-                            },
-                            subtitle = if (linked) {
-                                "${scrobblerState.remotePlayCount} scrobbles · ${scrobblerState.pendingOfflineScrobbles} waiting to send"
-                            } else {
-                                "Keep a record of what you play"
-                            },
-                            action = if (linked) "Manage" else "Connect",
-                            onClick = { showScrobblerSheet = true },
-                            tag = "studio_open_scrobbler_button"
-                        )
-                        if (linked) {
-                            NavRow("Sync now", "Send anything still waiting", "Sync", onSyncScrobblerNow, "studio_scrobbler_sync_button")
+                    item(key = "general") {
+                        SettingsSection("General") {
+                            ToggleRow("Haptics", "Ticks on the scrubber, swipes and buttons", settings.tactileHaptics, onToggleHaptics, "switch_haptics")
+                            NavRow("Updates", updateStatus ?: "Get the latest release from GitHub", "Check", onCheckForUpdate, "check_update_row")
+                            NavRow("Setup guide", "Run through first-time setup again", "Open", onReopenOnboarding, "reopen_onboarding_button")
                         }
-                    }
-                }
-
-                item(key = "library") {
-                    SettingsSection("Library") {
-                        NavRow(
-                            title = "Import a playlist",
-                            subtitle = settings.ytmConnectedPlaylistUrl.ifBlank { "From a YouTube Music or Spotify link" },
-                            action = "Import",
-                            onClick = { showImportUrlDialog = true },
-                            tag = "studio_sync_playlist_url_button"
-                        )
                     }
                 }
             }
 
-            else -> {
-                item(key = "appearance") {
-                    SettingsSection("Appearance") {
-                        SegmentedControl(
-                            options = listOf("OLED Dark", "Paper Light"),
-                            selected = if (settings.oledDarkMode) 0 else 1,
-                            onSelect = { onToggleOled(it == 0) },
-                            tag = { if (it == 0) "polarity_oled_button" else "polarity_light_button" }
-                        )
-                        Text(
-                            text = "Player style",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            modifier = Modifier.padding(top = 8.dp)
-                        )
-                        val themes = com.example.data.model.PlayerThemeMode.entries
-                        SegmentedControl(
-                            options = themes.map { it.title },
-                            selected = themes.indexOf(settings.playerTheme),
-                            onSelect = { onSelectPlayerTheme(themes[it]) },
-                            tag = { "player_theme_${themes[it].id}" }
-                        )
-                        ToggleRow("Beat ripples", "Pulses on drum hits. Uses extra data", settings.glyphReactiveLeds, onToggleGlyphReactive, "switch_glyph_reactive")
-                    }
-                }
-
-                item(key = "display") {
-                    SettingsSection("Refresh rate") {
-                        val peakHz = LocalPeakDisplayRefreshHz.current
-                        val policies = DisplayRefreshPolicy.entries
-                        SegmentedControl(
-                            options = policies.map {
-                                if (it == DisplayRefreshPolicy.HIGH && peakHz >= 90) "High · ${peakHz}Hz" else it.label
-                            },
-                            selected = policies.indexOf(settings.displayRefreshPolicy),
-                            onSelect = { onSelectDisplayRefreshPolicy(policies[it]) },
-                            tag = { "refresh_policy_${policies[it].id}" },
-                            modifier = Modifier.testTag("display_refresh_policy_group")
-                        )
-                        Text(
-                            text = settings.displayRefreshPolicy.summary,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.testTag("display_refresh_active_badge")
-                        )
-                    }
-                }
-
-                item(key = "general") {
-                    SettingsSection("General") {
-                        ToggleRow("Haptics", "Ticks on the scrubber, swipes and buttons", settings.tactileHaptics, onToggleHaptics, "switch_haptics")
-                        NavRow("Updates", updateStatus ?: "Get the latest release from GitHub", "Check", onCheckForUpdate, "check_update_row")
-                        NavRow("Setup guide", "Run through first-time setup again", "Open", onReopenOnboarding, "reopen_onboarding_button")
-                    }
-                }
+            item(key = "about_footer") {
+                Text(
+                    text = "Built with love for Nothing enthusiasts by Harshit Nimje",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp)
+                        .testTag("settings_about_footer")
+                )
             }
-        }
-
-        item(key = "about_footer") {
-            Text(
-                text = "Built with love for Nothing enthusiasts by Harshit Nimje",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                textAlign = TextAlign.Center,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 4.dp)
-                    .testTag("settings_about_footer")
-            )
         }
     }
 }

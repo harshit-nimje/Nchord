@@ -1,5 +1,7 @@
 package com.example.ui
 
+import com.example.data.model.SuggestedPlaylist
+import com.example.ui.components.PlaylistActions
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
@@ -448,6 +450,14 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
         } else 0
 
         val isNowPlayingMenu = uiState.isFullPlayerOpen && menuTrack.id == currentTrackId
+        // The exact track when we know it; with Spotify connected, a search otherwise.
+        val spotifyLink = (menuTrack.spotifyTrackId
+            ?: menuTrack.externalSpotifyUri?.takeIf { it.startsWith("spotify:track:") }?.substringAfterLast(":")
+            ?: menuTrack.id.takeIf { it.startsWith("sp_") }?.removePrefix("sp_"))
+            ?.takeIf { it.isNotBlank() }
+            ?.let { "https://open.spotify.com/track/$it" }
+            ?: "https://open.spotify.com/search/${Uri.encode("${menuTrack.title} ${menuTrack.artist}")}"
+                .takeIf { uiState.spotifyProfile.isConnected }
         NothingTrackOptionsSheet(
             track = menuTrack,
             qualityLabel = if (isNowPlayingMenu) {
@@ -468,6 +478,7 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
             trackIndexInPlaylist = idxInPlaylist,
             playlistTotalCount = totalInPlaylist,
             onDismiss = { viewModel.dismissTrackOptions() },
+            onOpenInSpotify = spotifyLink?.let { link -> { safeLaunchExternalUri(link.toUri()) } },
             onToggleSave = { viewModel.toggleSaveTrack(menuTrack) },
             onDownloadOffline = { viewModel.downloadTrackOffline(menuTrack) },
             onRemoveOffline = { viewModel.removeOfflineDownload(menuTrack) },
@@ -661,8 +672,7 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
                                 onOpenArtist = { artist -> viewModel.openArtistPage(artist) },
                                 onRenameUserPlaylist = { pid, name, desc -> viewModel.renameUserPlaylist(pid, name, desc) },
                                 onDeleteUserPlaylist = { pid -> viewModel.deleteUserPlaylist(pid) },
-                                onMovePlaylistTrack = { pid, from, to -> viewModel.moveTrackInUserPlaylist(pid, from, to) },
-                                onRemovePlaylistTrack = { pid, tid -> viewModel.removeTrackFromUserPlaylist(pid, tid) },
+                                onSavePlaylistOrder = { pid, ids -> viewModel.saveUserPlaylistOrder(pid, ids) },
                                 onRemoveCollectionFromHome = { page ->
                                     viewModel.removeOrDeleteActiveCollectionPage(page, deletePermanently = false)
                                 },
@@ -821,6 +831,7 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
                                 safeLaunchExternalUri("https://developer.spotify.com/dashboard".toUri())
                             },
                             onSyncSpotify = { viewModel.syncSpotifyData() },
+                            onPlaybackSourceChanged = { viewModel.syncSpotifyLikes(force = true) },
                             onDisconnectSpotify = { viewModel.disconnectSpotifyAccount() },
                             onConnectLastFm = { user, pass -> viewModel.connectLastFm(user, pass) },
                             onConnectListenBrainz = { user, token -> viewModel.connectListenBrainz(user, token) },
@@ -1035,8 +1046,7 @@ private fun ExpandedMainStage(
                         onOpenArtist = { artist -> viewModel.openArtistPage(artist) },
                         onRenameUserPlaylist = { pid, name, desc -> viewModel.renameUserPlaylist(pid, name, desc) },
                         onDeleteUserPlaylist = { pid -> viewModel.deleteUserPlaylist(pid) },
-                        onMovePlaylistTrack = { pid, from, to -> viewModel.moveTrackInUserPlaylist(pid, from, to) },
-                        onRemovePlaylistTrack = { pid, tid -> viewModel.removeTrackFromUserPlaylist(pid, tid) },
+                        onSavePlaylistOrder = { pid, ids -> viewModel.saveUserPlaylistOrder(pid, ids) },
                         onRemoveCollectionFromHome = { page ->
                             viewModel.removeOrDeleteActiveCollectionPage(page, deletePermanently = false)
                         },
@@ -1293,10 +1303,19 @@ private fun AnimatedTabContent(
         label = "tab_page_transition",
         modifier = modifier
     ) { tab ->
+        val overrides = viewModel.playlistOverrides.collectAsStateWithLifecycle().value
+        val playlistActions = remember(viewModel) {
+            PlaylistActions(viewModel::playPlaylist, viewModel::downloadPlaylist, viewModel::editPlaylistDetails)
+        }
         when (tab) {
             NothingTab.HOME -> DiscoverScreen(
-                uiState = uiState,
-                recentGridTiles = recentGridTiles,
+                uiState = remember(uiState, overrides) { uiState.withPlaylistNames(overrides) },
+                playlistActions = playlistActions,
+                recentGridTiles = remember(recentGridTiles, overrides) {
+                    recentGridTiles.map { tile ->
+                        overrides[tile.toRef().key]?.let { tile.copy(title = it.first) } ?: tile
+                    }
+                },
                 downloadedTrackIds = downloadedTrackIds,
                 downloadProgress = downloadProgress,
                 offlineTracks = downloadedTracks,
@@ -1359,6 +1378,13 @@ private fun AnimatedTabContent(
             )
 
             NothingTab.LIBRARY -> LibraryScreen(
+                playlistActions = playlistActions,
+                libraryOrder = viewModel.libraryOrder.collectAsStateWithLifecycle().value,
+                libraryHidden = viewModel.libraryHidden.collectAsStateWithLifecycle().value,
+                playlistOverrides = overrides,
+                onMoveItem = viewModel::moveLibraryItem,
+                onHideItem = viewModel::hideFromLibrary,
+                onRestoreHidden = viewModel::restoreHiddenLibraryItems,
                 userPlaylists = userPlaylists,
                 spotifyPlaylists = uiState.spotifyPlaylists,
                 downloadedTracks = downloadedTracks,
@@ -1472,5 +1498,19 @@ fun NothingStaticDotMatrixBackdrop(modifier: Modifier = Modifier) {
                     drawRect(brush = tiledBrush, colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(tint))
                 }
             }
+    )
+}
+
+/** Local names for playlists NChord doesn't own, applied to every Home shelf. */
+private fun NothingUiState.withPlaylistNames(overrides: Map<String, Pair<String, String>>): NothingUiState {
+    if (overrides.isEmpty()) return this
+    fun List<SuggestedPlaylist>.named() = map { pl ->
+        overrides[pl.toRef().key]?.let { pl.copy(title = it.first) } ?: pl
+    }
+    return copy(
+        suggestedPlaylists = suggestedPlaylists.named(),
+        spotifyCratePlaylists = spotifyCratePlaylists.named(),
+        ytmSessionPlaylists = ytmSessionPlaylists.named(),
+        vinylPressingPlaylists = vinylPressingPlaylists.named()
     )
 }

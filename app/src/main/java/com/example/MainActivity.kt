@@ -220,6 +220,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        viewModel.syncSpotifyLikes()
         applyWindowDisplayRefreshPolicy(
             policy = latestPolicy,
             isOsPowerSaveMode = latestOsPowerSave

@@ -151,6 +151,26 @@ class NothingChordViewModel(
         initialValue = emptyList()
     )
 
+    /** NChord-only library arrangement; none of it is sent to Spotify. */
+    val libraryOrder: StateFlow<List<String>> = repository.libraryOrderFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = emptyList()
+    )
+
+    val libraryHidden: StateFlow<Set<String>> = repository.libraryHiddenFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = emptySet()
+    )
+
+    /** Local name and description for playlists NChord doesn't own, keyed like [PlaylistRef.key]. */
+    val playlistOverrides: StateFlow<Map<String, Pair<String, String>>> = repository.playlistOverridesFlow.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = emptyMap()
+    )
+
     val totalScrobbles: StateFlow<Int> = repository.totalScrobblesFlow.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
@@ -372,6 +392,10 @@ class NothingChordViewModel(
     private var searchDebounceJob: Job? = null
     private var playTrackJob: Job? = null
     private var retryJob: Job? = null
+    private var autoSkips = 0
+    private var autoSkipping = false
+    private var likesSyncJob: Job? = null
+    private var lastLikesSyncAt = 0L
     private var extendJob: Job? = null
     private val shufflePlayed = ArrayDeque<String>()
     private val playHistory = ArrayDeque<TrackItem>()
@@ -840,7 +864,19 @@ class NothingChordViewModel(
     // UNIVERSAL COLLECTION NAVIGATION (PLAYLISTS, ALBUMS, ARTISTS)
     // =========================================================================
 
-    private fun pushCollectionPage(page: CollectionPageState) {
+    private fun overrideKeyFor(page: CollectionPageState): String? = when {
+        page.userPlaylistId != null -> null
+        page.spotifyPlaylistId != null -> "sp_${page.spotifyPlaylistId}"
+        page.id == "col_liked_songs" -> "smart_saved"
+        page.id == "col_offline_downloads" -> "smart_downloads"
+        page.id.startsWith("col_") -> "cur_${page.id.removePrefix("col_")}"
+        else -> null
+    }
+
+    private fun pushCollectionPage(raw: CollectionPageState) {
+        val page = overrideKeyFor(raw)?.let { playlistOverrides.value[it] }?.let { (name, description) ->
+            raw.copy(title = name, subtitle = description.ifBlank { raw.subtitle })
+        } ?: raw
         _uiState.update { state ->
             state.copy(
                 isFullPlayerOpen = false,
@@ -929,8 +965,10 @@ class NothingChordViewModel(
             )
         )
         activeUserPlaylistObserverJob = viewModelScope.launch {
-            repository.observeUserPlaylistTracks(playlist.id).collect { tracks ->
-                val latestMeta = userPlaylists.value.firstOrNull { it.id == playlist.id }
+            combine(
+                repository.observeUserPlaylistTracks(playlist.id),
+                repository.userPlaylistsFlow
+            ) { tracks, all -> tracks to all.firstOrNull { it.id == playlist.id } }.collect { (tracks, latestMeta) ->
                 val mosaic = tracks.mapNotNull { it.artworkUrl.takeIf(String::isNotBlank) }.distinct().take(4)
                 updateCollectionPageById(pageId) { page ->
                     page.copy(
@@ -1630,6 +1668,175 @@ class NothingChordViewModel(
         }
     }
 
+    // ---- Playlist menu: long press or swipe on any playlist -------------------
+
+    private suspend fun tracksFor(ref: PlaylistRef): List<TrackItem> {
+        val key = ref.key
+        val tile = ref.tile
+        return when {
+            key == "smart_saved" -> savedTracks.value
+            key == "smart_downloads" -> downloadedTracks.value
+            key.startsWith("upl_") -> {
+                val id = key.removePrefix("upl_")
+                val found = userPlaylists.value.firstOrNull { it.id == id || it.id == key }
+                found?.let { repository.observeUserPlaylistTracks(it.id).first() }.orEmpty()
+            }
+            key.startsWith("sp_") -> repository.fetchSpotifyPlaylistTracks(
+                playlistId = key.removePrefix("sp_"),
+                fallbackTitleHint = ref.title
+            ).getOrDefault(emptyList())
+            ref.curated != null -> ref.curated.preloadedTracks.ifEmpty {
+                repository.fetchCarouselPlaylistTracks(ref.curated)
+            }
+            tile == null -> emptyList()
+            tile.kind == RecentTileKind.ON_REPEAT || tile.referenceId == "on_repeat" -> {
+                val history = repository.allScrobblesFlow.first()
+                val byId = repository.recentScrobblesFlow.first().associateBy { it.id }
+                com.example.domain.rankByPlayCount(history, { it.trackId }).map { byId[it.trackId] ?: it.toTrack() }
+            }
+            tile.kind == RecentTileKind.ARTIST || tile.referenceId.startsWith("artist_lookup_") ->
+                repository.fetchArtistPage(tile.title, null, tile.artworkUrl).tracks
+            tile.kind == RecentTileKind.ALBUM || tile.referenceId.startsWith("album_lookup_") ->
+                repository.fetchAlbumPage(
+                    TrackItem(
+                        id = tile.referenceId.ifBlank { tile.id },
+                        title = tile.title,
+                        artist = tile.subtitle.takeUnless { it.equals("ALBUM", true) }.orEmpty(),
+                        album = tile.title,
+                        artworkUrl = tile.artworkUrl,
+                        audioStreamUrl = null,
+                        durationMs = 210_000L,
+                        sourceType = AudioSourceType.YTM_ADFREE
+                    )
+                ).tracks
+            else -> {
+                val known = _crates.value.values + _uiState.value.suggestedPlaylists +
+                    _uiState.value.spotifyCratePlaylists + _uiState.value.ytmSessionPlaylists +
+                    _uiState.value.vinylPressingPlaylists + _uiState.value.searchPlaylistsResults
+                val curated = known.firstOrNull { it.id == tile.referenceId || "cur_${it.id}" == tile.id }
+                    ?: SuggestedPlaylist(
+                        id = tile.referenceId.ifBlank { tile.id.removePrefix("cur_") },
+                        title = tile.title,
+                        subtitle = tile.subtitle.ifBlank { "Curated Mix" },
+                        badge = "MIX",
+                        artworkUrl = tile.artworkUrl,
+                        trackCount = 20,
+                        seedQuery = tile.title,
+                        externalPlaylistId = tile.referenceId.takeIf {
+                            it.startsWith("ytm_pl_") || it.startsWith("pl_saavn_")
+                        },
+                        isYoutubePlaylist = tile.referenceId.startsWith("ytm_")
+                    )
+                curated.preloadedTracks.ifEmpty { repository.fetchCarouselPlaylistTracks(curated) }
+            }
+        }
+    }
+
+    fun playPlaylist(ref: PlaylistRef, mode: PlaylistPlay) {
+        triggerConfirmHaptic()
+        viewModelScope.launch {
+            val tracks = tracksFor(ref).filter { it.isPlayable }
+            if (tracks.isEmpty()) {
+                emitFeedback("No songs in ${ref.title}")
+                return@launch
+            }
+            val state = _uiState.value
+            val idle = state.queue.getOrNull(state.currentQueueIndex) == null
+            when {
+                mode == PlaylistPlay.SHUFFLE -> {
+                    val mixed = tracks.shuffled()
+                    playTrackFromContext(mixed.first(), mixed, true, 0)
+                }
+                mode == PlaylistPlay.NOW || idle -> playTrackFromContext(tracks.first(), tracks, true, 0)
+                else -> {
+                    val next = mode == PlaylistPlay.NEXT
+                    _uiState.update {
+                        val q = it.playQueue()
+                        it.withQueue(if (next) q.playNextAll(tracks) else q.addAllToQueue(tracks))
+                    }
+                    emitFeedback(if (next) "Playing next • ${ref.title}" else "Added to Queue • ${ref.title}")
+                    repository.prewarmTrackStream(tracks.first())
+                }
+            }
+        }
+    }
+
+    fun downloadPlaylist(ref: PlaylistRef) {
+        viewModelScope.launch {
+            val tracks = tracksFor(ref)
+            if (tracks.isEmpty()) emitFeedback("No songs in ${ref.title}")
+            else downloadCollectionOffline(tracks, ref.title)
+        }
+    }
+
+    /** NChord playlists are edited for real; anything else gets a local label only. */
+    fun editPlaylistDetails(ref: PlaylistRef, name: String, description: String) {
+        if (name.isBlank()) return
+        if (ref.key.startsWith("upl_")) {
+            val id = ref.key.removePrefix("upl_")
+            val found = userPlaylists.value.firstOrNull { it.id == id || it.id == ref.key } ?: return
+            renameUserPlaylist(found.id, name.trim(), description.trim())
+        } else {
+            triggerConfirmHaptic()
+            viewModelScope.launch {
+                repository.setPlaylistOverride(ref.key, name.trim(), description.trim())
+                _uiState.update { state ->
+                    state.copy(collectionStack = state.collectionStack.map { page ->
+                        if (overrideKeyFor(page) != ref.key) page
+                        else page.copy(title = name.trim(), subtitle = description.trim().ifBlank { page.subtitle })
+                    })
+                }
+                emitFeedback("Renamed in NChord")
+            }
+        }
+    }
+
+    /** Moves [key] one step within [sectionKeys], the order the library is currently showing. */
+    fun moveLibraryItem(sectionKeys: List<String>, key: String, step: Int) {
+        val from = sectionKeys.indexOf(key)
+        val to = from + step
+        if (from < 0 || to !in sectionKeys.indices) return
+        triggerHaptic()
+        val reordered = sectionKeys.toMutableList().apply { add(to, removeAt(from)) }
+        viewModelScope.launch {
+            repository.setLibraryOrder(reordered + libraryOrder.value.filterNot { it in sectionKeys })
+        }
+    }
+
+    fun hideFromLibrary(ref: PlaylistRef) {
+        triggerConfirmHaptic()
+        viewModelScope.launch {
+            repository.setLibraryHidden(libraryHidden.value + ref.key)
+            emitFeedback("Removed from Library • ${ref.title}")
+        }
+    }
+
+    fun restoreHiddenLibraryItems() {
+        triggerHaptic()
+        viewModelScope.launch { repository.setLibraryHidden(emptySet()) }
+    }
+
+    fun saveUserPlaylistOrder(playlistId: String, trackIds: List<String>) {
+        triggerConfirmHaptic()
+        viewModelScope.launch {
+            repository.setPlaylistTracks(playlistId, trackIds)
+            emitFeedback("Order saved")
+        }
+    }
+
+    // ---- Spotify liked songs, both ways (Spotify mode only) --------------------
+
+    fun syncSpotifyLikes(force: Boolean = false) {
+        if (!com.example.data.remote.PlaybackSources.spotifyOnly) return
+        if (likesSyncJob?.isActive == true) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!force && lastLikesSyncAt != 0L && now - lastLikesSyncAt < 60_000L) return
+        lastLikesSyncAt = now
+        likesSyncJob = viewModelScope.launch {
+            repository.syncSpotifyLikes()?.let { emitFeedback(it) }
+        }
+    }
+
     fun downloadTrackOffline(track: TrackItem) {
         if (downloadProgress.value.containsKey(track.id)) return
         triggerConfirmHaptic()
@@ -2081,6 +2288,7 @@ class NothingChordViewModel(
                             spotifyStatusBanner = null
                         )
                     }
+                    syncSpotifyLikes()
                 },
                 onFailure = { err ->
                     _uiState.update {
@@ -2141,6 +2349,7 @@ class NothingChordViewModel(
         triggerConfirmHaptic()
         playTrackJob?.cancel()
         retryJob?.cancel()
+        if (!autoSkipping) autoSkips = 0
         val newIds = contextQueue.map { it.id }
         val oldIds = _uiState.value.queue.map { it.id }
         // Appending to the queue keeps shuffle history; a different queue resets it.
@@ -2232,24 +2441,28 @@ class NothingChordViewModel(
             }
             if (resolved == null || resolved.url.isNullOrBlank()) {
                 streamRetryAttempt = 1
-                resolved = kotlinx.coroutines.withTimeoutOrNull(8_500L) {
-                    repository.resolvePlayableStream(track, forceAlternate = true, attemptIndex = 1)
-                }
+                // Another engine and another upload of the same song, whichever answers first.
+                resolved = firstPlayable(
+                    { repository.resolvePlayableStream(track, forceAlternate = true, attemptIndex = 1) },
+                    { repository.resolveFromOtherUploads(track) }
+                )
             }
             if (resolved == null || resolved.url.isNullOrBlank()) {
                 streamRetryAttempt = 2
-                resolved = repository.resolvePlayableStream(track, forceAlternate = true, attemptIndex = 2)
+                resolved = kotlinx.coroutines.withTimeoutOrNull(16_000L) {
+                    repository.resolvePlayableStream(track, forceAlternate = true, attemptIndex = 2)
+                }
             }
-
-            if (resolved.url.isNullOrBlank()) {
-                // Usually a network blip: one more full pass, then stop here. Never skip.
+            if (resolved == null || resolved.url.isNullOrBlank()) {
+                // Usually a network blip: one more full pass before giving up.
                 kotlinx.coroutines.delay(2_000L)
-                resolved = repository.resolvePlayableStream(track)
+                resolved = kotlinx.coroutines.withTimeoutOrNull(16_000L) {
+                    repository.resolvePlayableStream(track)
+                }
             }
-            if (resolved.url.isNullOrBlank()) {
-                audioEngine.fail("Couldn't load. Tap play to retry")
-                emitFeedback("Couldn't load • ${track.title}. Tap play to retry")
+            if (resolved == null || resolved.url.isNullOrBlank()) {
                 lyricsJob.cancel()
+                giveUpOn(track)
                 return@launch
             }
 
@@ -2379,6 +2592,7 @@ class NothingChordViewModel(
         retryJob?.cancel()
         retryJob = viewModelScope.launch {
             val currentSettings = glyphSettings.value
+            val neverStarted = audioState.value.currentPositionMs < 5_000L
             while (streamRetryAttempt < 3) {
                 val attempt = ++streamRetryAttempt
                 val alt = repository.resolvePlayableStream(failedTrack, forceAlternate = true, attemptIndex = attempt)
@@ -2396,9 +2610,74 @@ class NothingChordViewModel(
                 )
                 return@launch
             }
-            audioEngine.fail("Couldn't play. Tap play to retry")
-            emitFeedback("Couldn't play • ${failedTrack.title}. Tap play to retry")
+            if (neverStarted) {
+                repository.resolveFromOtherUploads(failedTrack)?.takeIf { !it.url.isNullOrBlank() }?.let { other ->
+                    audioEngine.playTrack(
+                        track = failedTrack.copy(audioStreamUrl = other.url),
+                        resolved = other,
+                        qualityTier = currentSettings.audioQualityTier,
+                        bitPerfectUsb = currentSettings.bitPerfectUsbDac,
+                        allowRetryCallback = false
+                    )
+                    return@launch
+                }
+                giveUpOn(failedTrack)
+            } else {
+                // It was already playing, so this is the connection, not the song. Stay on it.
+                audioEngine.fail("Couldn't play. Tap play to retry")
+                emitFeedback("Couldn't play • ${failedTrack.title}. Tap play to retry")
+            }
         }
+    }
+
+    /** First non-empty stream from two attempts run side by side, within 10s. */
+    private suspend fun firstPlayable(
+        first: suspend () -> com.example.data.remote.ResolvedStreamResult?,
+        second: suspend () -> com.example.data.remote.ResolvedStreamResult?
+    ): com.example.data.remote.ResolvedStreamResult? = kotlinx.coroutines.withTimeoutOrNull(10_000L) {
+        kotlinx.coroutines.coroutineScope {
+            val results = kotlinx.coroutines.channels.Channel<com.example.data.remote.ResolvedStreamResult?>(2)
+            val jobs = listOf(first, second).map { attempt ->
+                launch { results.send(runCatching { attempt() }.getOrNull()) }
+            }
+            var found: com.example.data.remote.ResolvedStreamResult? = null
+            var received = 0
+            while (found == null && received < jobs.size) {
+                found = results.receive()?.takeIf { !it.url.isNullOrBlank() }
+                received++
+            }
+            jobs.forEach { it.cancel() }
+            found
+        }
+    }
+
+    private fun isOnline(): Boolean {
+        val manager = appContext.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager
+        return manager?.activeNetwork != null
+    }
+
+    /**
+     * Every route to [track] failed. Say so, and move on only if that is safe: online, something
+     * is next, and we haven't already skipped twice in a row.
+     */
+    private suspend fun giveUpOn(track: TrackItem) {
+        val state = _uiState.value
+        val hasNext = state.queue.size > 1 &&
+            (state.currentQueueIndex < state.queue.lastIndex || state.repeatMode == RepeatModeState.ALL)
+        if (!isOnline() || !hasNext || autoSkips >= 2) {
+            audioEngine.fail("Couldn't load. Tap play to retry")
+            emitFeedback("Couldn't load • ${track.title}. Tap play to retry")
+            return
+        }
+        audioEngine.fail("Couldn't play this song. Skipping…")
+        emitFeedback("Can't play ${track.title} • skipping")
+        delay(3_000L)
+        // Anything the listener did meanwhile wins.
+        if (audioState.value.errorMessage == null) return
+        autoSkips++
+        autoSkipping = true
+        skipNext()
+        autoSkipping = false
     }
 
     fun setAudioQualityTier(tier: AudioQualityTier) {

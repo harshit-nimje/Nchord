@@ -73,4 +73,13 @@ class PlayQueueTest {
         assertEquals(listOf("a", "p", "x", "q"), q.tracks)
         assertEquals(2, q.queued)
     }
+
+    @Test
+    fun aWholeListPlaysNextOrJoinsTheEndOfTheQueue() {
+        val q = queue("a", "b").addToQueue("x")
+        assertEquals(listOf("a", "p", "q", "x", "b"), q.playNextAll(listOf("p", "q")).tracks)
+        val queued = q.addAllToQueue(listOf("p", "q"))
+        assertEquals(listOf("a", "x", "p", "q", "b"), queued.tracks)
+        assertEquals(3, queued.queued)
+    }
 }

@@ -90,7 +90,23 @@ private val QUICK_SEARCH_PROMPTS = listOf(
     "Tame Impala",
     "Fred again..",
     "Frank Ocean",
-    "Synthwave Night"
+    "Synthwave Night",
+    "Arctic Monkeys",
+    "SZA",
+    "Arijit Singh",
+    "A.R. Rahman",
+    "Kendrick Lamar",
+    "Lana Del Rey",
+    "Gorillaz",
+    "Prateek Kuhad",
+    "Billie Eilish",
+    "Lofi Beats",
+    "90s Bollywood",
+    "Indie Sunset",
+    "Late Night Jazz",
+    "Workout Phonk",
+    "K-Pop Hits",
+    "Monsoon Acoustic"
 )
 
 @Composable
@@ -217,7 +233,7 @@ fun SearchScreen(
         ) {
             item(key = "src_open") {
                 SoftSearchPill(
-                    label = "YTM / Master",
+                    label = "YouTube",
                     selected = !uiState.searchUseSpotify,
                     onClick = { onToggleSource(false) },
                     tag = "search_source_open_chip"
@@ -824,7 +840,9 @@ private fun SearchIdleDiscoveryView(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
-            QUICK_SEARCH_PROMPTS.chunked(2).forEach { pair ->
+            // A different handful each time the page opens.
+            val prompts = remember { QUICK_SEARCH_PROMPTS.shuffled().take(6) }
+            prompts.chunked(2).forEach { pair ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)

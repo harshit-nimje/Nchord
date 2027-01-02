@@ -50,6 +50,10 @@ class NothingPreferencesStore(private val context: Context) {
         val SHUFFLE_ENABLED = booleanPreferencesKey("shuffle_enabled")
         val FLOW_SHUFFLE = booleanPreferencesKey("flow_shuffle")
         val REPEAT_MODE = stringPreferencesKey("repeat_mode")
+        val LIBRARY_ORDER = stringPreferencesKey("library_order")
+        val LIBRARY_HIDDEN = stringPreferencesKey("library_hidden")
+        val PLAYLIST_OVERRIDES = stringPreferencesKey("playlist_overrides_json")
+        val SPOTIFY_LIKES_SYNCED = stringPreferencesKey("spotify_likes_synced")
         val HIDDEN_HOME_PLAYLIST_KEYS = stringPreferencesKey("hidden_home_playlist_keys_csv")
 
         val PKCE_VERIFIER = stringPreferencesKey("spotify_pkce_verifier")
@@ -271,6 +275,58 @@ class NothingPreferencesStore(private val context: Context) {
         context.nothingDataStore.edit { it[Keys.DISPLAY_REFRESH_POLICY] = policy.id }
     }
 
+    // NChord-only playlist arrangement: order, removals and renames. Never sent to Spotify.
+    val libraryOrderFlow: Flow<List<String>> = context.nothingDataStore.data.map { prefs ->
+        prefs[Keys.LIBRARY_ORDER].orEmpty().split('\n').filter { it.isNotBlank() }
+    }
+
+    val libraryHiddenFlow: Flow<Set<String>> = context.nothingDataStore.data.map { prefs ->
+        prefs[Keys.LIBRARY_HIDDEN].orEmpty().split('\n').filter { it.isNotBlank() }.toSet()
+    }
+
+    val playlistOverridesFlow: Flow<Map<String, Pair<String, String>>> = context.nothingDataStore.data.map { prefs ->
+        parseOverrides(prefs[Keys.PLAYLIST_OVERRIDES])
+    }
+
+    private fun parseOverrides(raw: String?): Map<String, Pair<String, String>> = runCatching {
+        val json = org.json.JSONObject(raw ?: "{}")
+        json.keys().asSequence().associateWith { key ->
+            val entry = json.getJSONArray(key)
+            entry.getString(0) to entry.getString(1)
+        }
+    }.getOrDefault(emptyMap())
+
+    suspend fun setLibraryOrder(keys: List<String>) {
+        context.nothingDataStore.edit { it[Keys.LIBRARY_ORDER] = keys.joinToString("\n") }
+    }
+
+    suspend fun setLibraryHidden(keys: Set<String>) {
+        context.nothingDataStore.edit { it[Keys.LIBRARY_HIDDEN] = keys.joinToString("\n") }
+    }
+
+    suspend fun setPlaylistOverride(key: String, name: String, description: String) {
+        context.nothingDataStore.edit { prefs ->
+            val json = org.json.JSONObject(prefs[Keys.PLAYLIST_OVERRIDES] ?: "{}")
+            json.put(key, org.json.JSONArray().put(name).put(description))
+            prefs[Keys.PLAYLIST_OVERRIDES] = json.toString()
+        }
+    }
+
+    /** What NChord and Spotify agreed was liked at the last sync, one "id<TAB>songKey" per line. */
+    suspend fun syncedLikes(): List<com.example.domain.LikeRef> =
+        context.nothingDataStore.data.first()[Keys.SPOTIFY_LIKES_SYNCED].orEmpty()
+            .split('\n')
+            .mapNotNull { line ->
+                val (id, key) = line.split('\t', limit = 2).takeIf { it.size == 2 } ?: return@mapNotNull null
+                com.example.domain.LikeRef(id, key)
+            }
+
+    suspend fun setSyncedLikes(likes: List<com.example.domain.LikeRef>) {
+        context.nothingDataStore.edit { prefs ->
+            prefs[Keys.SPOTIFY_LIKES_SYNCED] = likes.distinct().joinToString("\n") { "${it.spotifyId}\t${it.key}" }
+        }
+    }
+
     suspend fun clearAllUnplayable() {
         context.nothingDataStore.edit { it.remove(Keys.UNPLAYABLE_TRACK_IDS) }
     }
@@ -367,6 +423,8 @@ class NothingPreferencesStore(private val context: Context) {
 
     suspend fun clearSpotifySession() {
         context.nothingDataStore.edit { prefs ->
+            // A different account must not inherit removals from this one.
+            prefs.remove(Keys.SPOTIFY_LIKES_SYNCED)
             prefs.remove(Keys.SPOTIFY_ACCESS_TOKEN)
             prefs.remove(Keys.SPOTIFY_REFRESH_TOKEN)
             prefs.remove(Keys.SPOTIFY_EXPIRES_AT)

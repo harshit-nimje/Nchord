@@ -31,6 +31,8 @@ import com.example.data.remote.ScrobblerEngine
 import com.example.data.remote.SpotifyPkceHelper
 import java.net.URLEncoder
 import java.util.UUID
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
@@ -442,18 +444,6 @@ class NothingMusicRepository(
                     }
                 }
 
-                // Sync Spotify Liked Songs into local Room Vault (non-destructive ignore so local timestamps stay intact)
-                if (savedTracksList.isNotEmpty()) {
-                    runCatching {
-                        val have = musicDao.observeSavedTracks().first().map { com.example.domain.songKey(it.title, it.artist) }.toSet()
-                        musicDao.insertSavedTracksIgnore(
-                            savedTracksList.distinctBy { com.example.domain.songKey(it.title, it.artist) }
-                                .filter { com.example.domain.songKey(it.title, it.artist) !in have }
-                                .map { it.toSavedEntity() }
-                        )
-                    }
-                }
-
                 // Sync Spotify Recently Played into local Scrobble Stats (deduplicated)
                 val recentItems = recentJson?.optJSONArray("items")
                 if (recentItems != null) {
@@ -740,7 +730,9 @@ class NothingMusicRepository(
         val artwork = albumObj?.optJSONArray("images")?.optJSONObject(0)?.optString("url").orEmpty()
         val durationMs = obj.optLong("duration_ms", 210_000L).coerceAtLeast(45_000L)
         val uri = obj.optString("uri").ifBlank { "spotify:track:$idVal" }
-        val playable = obj.optBoolean("is_playable", true) && obj.optJSONObject("restrictions") == null
+        // Spotify's region flag only matters when Spotify is the one streaming.
+        val playable = (obj.optBoolean("is_playable", true) && obj.optJSONObject("restrictions") == null) ||
+            !com.example.data.remote.PlaybackSources.spotifyOnly
 
         return TrackItem(
             id = "sp_$idVal",
@@ -938,24 +930,6 @@ class NothingMusicRepository(
         withContext(Dispatchers.IO) {
             val cleanName = name.trim().ifBlank { return@withContext }
             musicDao.updateUserPlaylistDetails(playlistId, cleanName, description.trim())
-
-            val existing = musicDao.getUserPlaylistById(playlistId)
-            val spPlId = existing?.spotifyPlaylistId
-            val bearer = getValidSpotifyBearer()
-            if (!spPlId.isNullOrBlank() && bearer != null) {
-                runCatching {
-                    val payload = JSONObject().apply {
-                        put("name", cleanName)
-                        if (description.isNotBlank()) put("description", description.trim())
-                    }.toString()
-                    val req = Request.Builder()
-                        .url("https://api.spotify.com/v1/playlists/$spPlId")
-                        .header("Authorization", bearer)
-                        .put(payload.toRequestBody(jsonMedia))
-                        .build()
-                    httpClient.newCall(req).execute().close()
-                }
-            }
         }
 
     suspend fun deleteUserPlaylist(playlistId: String) = withContext(Dispatchers.IO) {
@@ -1092,6 +1066,25 @@ class NothingMusicRepository(
             musicDao.upsertPlaylistTracks(updated)
             musicDao.updateUserPlaylistCover(playlistId, updated.firstOrNull()?.artworkUrl.orEmpty())
         }
+
+    /** Saves a reordered track list: [trackIds] in their new order; anything left out is removed. */
+    suspend fun setPlaylistTracks(playlistId: String, trackIds: List<String>) = withContext(Dispatchers.IO) {
+        val rows = musicDao.getTracksForPlaylistOnce(playlistId)
+        val order = trackIds.withIndex().associate { it.value to it.index }
+        val (kept, removed) = rows.partition { it.trackId in order }
+        removed.forEach { musicDao.removeTrackFromPlaylist(playlistId, it.trackId) }
+        val updated = kept.sortedBy { order.getValue(it.trackId) }.mapIndexed { i, row -> row.copy(position = i) }
+        if (updated.isNotEmpty()) musicDao.upsertPlaylistTracks(updated)
+        musicDao.updateUserPlaylistCover(playlistId, updated.firstOrNull()?.artworkUrl.orEmpty())
+    }
+
+    val libraryOrderFlow = prefsStore.libraryOrderFlow
+    val libraryHiddenFlow = prefsStore.libraryHiddenFlow
+    val playlistOverridesFlow = prefsStore.playlistOverridesFlow
+    suspend fun setLibraryOrder(keys: List<String>) = prefsStore.setLibraryOrder(keys)
+    suspend fun setLibraryHidden(keys: Set<String>) = prefsStore.setLibraryHidden(keys)
+    suspend fun setPlaylistOverride(key: String, name: String, description: String) =
+        prefsStore.setPlaylistOverride(key, name, description)
 
     suspend fun cloneCollectionAsUserPlaylist(
         name: String,
@@ -1300,6 +1293,9 @@ class NothingMusicRepository(
         val existing = musicDao.getDownloadedTrack(trackId) ?: return@withContext false
         downloadManager.verifyLocalFile(existing.localFilePath) != null
     }
+
+    suspend fun resolveFromOtherUploads(track: TrackItem): ResolvedStreamResult? =
+        FullStreamEngine.resolveFromOtherUploads(track, streamTier(prefsStore.glyphSettingsFlow.first()))
 
     suspend fun findLosslessUpgrade(track: TrackItem): ResolvedStreamResult? {
         val tier = streamTier(prefsStore.glyphSettingsFlow.first())
@@ -1606,25 +1602,145 @@ class NothingMusicRepository(
         val nowSaved = !wasSaved
         if (nowSaved) musicDao.insertSavedTrack(track.toSavedEntity())
 
-        val bearer = getValidSpotifyBearer()
-        if (bearer != null) {
-            runCatching {
-                val spId = resolveSpotifyTrackIdIfNeeded(track, bearer)
-                if (!spId.isNullOrBlank()) {
-                    val url = "https://api.spotify.com/v1/me/tracks?ids=$spId"
-                    val reqBuilder = Request.Builder()
-                        .url(url)
-                        .header("Authorization", bearer)
-                    val req = if (nowSaved) {
-                        reqBuilder.put("".toRequestBody(jsonMedia)).build()
-                    } else {
-                        reqBuilder.delete().build()
+        if (com.example.data.remote.PlaybackSources.spotifyOnly) {
+            val bearer = getValidSpotifyBearer()
+            if (bearer != null) {
+                runCatching {
+                    likesMutex.withLock {
+                        val spId = matchSpotifyTrackId(track, bearer) ?: return@withLock
+                        if (setSpotifyLiked(listOf(spId), nowSaved, bearer) in 200..299) {
+                            val rest = prefsStore.syncedLikes().filterNot { it.spotifyId == spId || it.key == key }
+                            prefsStore.setSyncedLikes(if (nowSaved) rest + com.example.domain.LikeRef(spId, key) else rest)
+                        }
                     }
-                    httpClient.newCall(req).execute().close()
                 }
             }
         }
         nowSaved
+    }
+
+    private val likesMutex = Mutex()
+
+    /** Spotify's library endpoint (Feb 2026), falling back to the old one where it still exists. */
+    private fun setSpotifyLiked(ids: List<String>, liked: Boolean, bearer: String): Int {
+        fun send(url: String): Int {
+            val req = Request.Builder().url(url).header("Authorization", bearer)
+            val built = if (liked) req.put("".toRequestBody(jsonMedia)).build() else req.delete().build()
+            return httpClient.newCall(built).execute().use { it.code }
+        }
+        val uris = ids.joinToString(",") { "spotify:track:$it" }
+        val code = send("https://api.spotify.com/v1/me/library?uris=${URLEncoder.encode(uris, "UTF-8")}")
+        return if (code == 404) send("https://api.spotify.com/v1/me/tracks?ids=${ids.joinToString(",")}") else code
+    }
+
+    /** Only a result that is really this song: a wrong guess would like a stranger on the account. */
+    private fun matchSpotifyTrackId(track: TrackItem, bearer: String): String? {
+        track.spotifyTrackId?.takeIf { it.isNotBlank() }?.let { return it }
+        if (track.id.startsWith("sp_")) return track.id.removePrefix("sp_")
+        track.externalSpotifyUri?.takeIf { it.startsWith("spotify:track:") }
+            ?.removePrefix("spotify:track:")?.let { return it }
+        val q = URLEncoder.encode("${track.title} ${track.artist.substringBefore(",")}", "UTF-8")
+        val items = spotifyGetJson("https://api.spotify.com/v1/search?q=$q&type=track&limit=5", bearer)
+            ?.optJSONObject("tracks")?.optJSONArray("items") ?: return null
+        val wanted = com.example.domain.songKey(track.title, track.artist)
+        return (0 until items.length()).asSequence()
+            .mapNotNull { items.optJSONObject(it)?.let(::parseSpotifyTrackJson) }
+            .firstOrNull { com.example.domain.songKey(it.title, it.artist) == wanted }
+            ?.spotifyTrackId
+    }
+
+    /**
+     * Two-way Liked Songs sync, for Spotify mode. Returns a message worth showing, or null when
+     * there is nothing to say.
+     */
+    suspend fun syncSpotifyLikes(): String? = withContext(Dispatchers.IO) {
+        if (!com.example.data.remote.PlaybackSources.spotifyOnly) return@withContext null
+        likesMutex.withLock {
+            val bearer = getValidSpotifyBearer() ?: return@withLock null
+            // Not java.time: minSdk is 24.
+            val addedAtFormat = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US)
+                .apply { timeZone = java.util.TimeZone.getTimeZone("UTC") }
+            val remote = mutableListOf<Pair<TrackItem, Long>>()
+            var offset = 0
+            var complete = false
+            while (offset < 5_000) {
+                val page = spotifyGetJson("https://api.spotify.com/v1/me/tracks?limit=50&offset=$offset", bearer)
+                    ?: return@withLock "Couldn't read your Spotify likes"
+                val items = page.optJSONArray("items") ?: break
+                for (i in 0 until items.length()) {
+                    val row = items.optJSONObject(i) ?: continue
+                    val track = row.optJSONObject("track")?.let(::parseSpotifyTrackJson) ?: continue
+                    val at = runCatching { addedAtFormat.parse(row.optString("added_at"))?.time }
+                        .getOrNull() ?: System.currentTimeMillis()
+                    remote += track to at
+                }
+                offset += 50
+                if (offset >= page.optInt("total", 0)) {
+                    complete = true
+                    break
+                }
+            }
+
+            val local = musicDao.observeSavedTracks().first()
+            val synced = prefsStore.syncedLikes()
+            val localRefs = local.map {
+                com.example.domain.LikeRef(
+                    it.spotifyTrackId ?: it.id.takeIf { id -> id.startsWith("sp_") }?.removePrefix("sp_"),
+                    com.example.domain.songKey(it.title, it.artist)
+                )
+            }
+            val remoteRefs = remote.map { (t, _) ->
+                com.example.domain.LikeRef(t.spotifyTrackId, com.example.domain.songKey(t.title, t.artist))
+            }
+            val plan = com.example.domain.planLikedSync(localRefs, remoteRefs, synced, complete)
+            var refused = false
+
+            musicDao.insertSavedTracksIgnore(
+                plan.addLocal.distinctBy { remoteRefs[it].key }
+                    .map { remote[it].first.toSavedEntity().copy(savedAt = remote[it].second) }
+            )
+            plan.removeLocal.forEach { musicDao.deleteSavedTrack(local[it].id) }
+
+            val unliked = plan.removeRemote.mapNotNull { remoteRefs[it].spotifyId }
+            val stillThere = mutableSetOf<String>()
+            unliked.chunked(40).forEach { chunk ->
+                val code = setSpotifyLiked(chunk, false, bearer)
+                if (code !in 200..299) stillThere += chunk
+                if (code == 403 || code == 401) refused = true
+            }
+
+            // Pushed oldest first so Spotify ends up in the same order; capped to spare the rate limit.
+            val pushed = mutableListOf<com.example.domain.LikeRef>()
+            if (!refused) {
+                for (index in plan.addRemote.asReversed().take(100)) {
+                    val entity = local[index]
+                    val spId = matchSpotifyTrackId(entity.toDomain(), bearer) ?: continue
+                    val code = setSpotifyLiked(listOf(spId), true, bearer)
+                    if (code == 403 || code == 401) {
+                        refused = true
+                        break
+                    }
+                    if (code !in 200..299) break
+                    pushed += com.example.domain.LikeRef(spId, localRefs[index].key)
+                }
+            }
+
+            // Agreed state: everything Spotify still has, under the key this phone knows it by.
+            val keyById = synced.associate { it.spotifyId to it.key }
+            val localKeys = localRefs.mapTo(HashSet()) { it.key }
+            val localKeyById = localRefs.filter { it.spotifyId != null }.associate { it.spotifyId to it.key }
+            val dropped = unliked.toSet() - stillThere
+            val kept = remoteRefs.mapNotNull { r ->
+                val id = r.spotifyId ?: return@mapNotNull null
+                if (id in dropped) return@mapNotNull null
+                com.example.domain.LikeRef(
+                    id,
+                    localKeyById[id] ?: keyById[id]?.takeIf { it in localKeys || id in stillThere } ?: r.key
+                )
+            }
+            prefsStore.setSyncedLikes(if (remote.isEmpty() && synced.isNotEmpty()) synced else kept + pushed)
+            if (refused) "Reconnect Spotify to allow liked songs sync" else null
+        }
     }
 
     suspend fun setListened(trackId: String, ms: Long) { musicDao.setListenedMs(trackId, ms) }

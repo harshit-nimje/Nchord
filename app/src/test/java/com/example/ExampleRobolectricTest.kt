@@ -966,7 +966,9 @@ class ExampleRobolectricTest {
             composeTestRule.onNodeWithTag("square_playlist_more_garbage_mix_1").performClick()
             composeTestRule.waitForIdle()
             composeTestRule.onNodeWithTag("home_playlist_manage_sheet").assertExists()
-            composeTestRule.onNodeWithTag("home_playlist_action_remove_home").performClick()
+            composeTestRule.onNodeWithTag("home_playlist_action_remove_home")
+                .performScrollTo()
+                .performClick()
             composeTestRule.waitForIdle()
             assertEquals("garbage_mix_1", removedPlaylistId)
 
