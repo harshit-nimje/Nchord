@@ -74,7 +74,11 @@ object UpdateChecker {
     }
 
     /** Downloads the release APK into the app cache; a finished file is reused. */
-    suspend fun download(context: Context, info: UpdateInfo): File? = withContext(Dispatchers.IO) {
+    suspend fun download(
+        context: Context,
+        info: UpdateInfo,
+        onProgress: (done: Long, total: Long) -> Unit = { _, _ -> }
+    ): File? = withContext(Dispatchers.IO) {
         val url = info.apkUrl ?: return@withContext null
         runCatching {
             val dir = File(context.cacheDir, "updates").apply { mkdirs() }
@@ -83,9 +87,27 @@ object UpdateChecker {
             val part = File(dir, "${target.name}.part")
             NetworkModule.okHttpClient.newCall(Request.Builder().url(url).build()).execute().use { response ->
                 if (!response.isSuccessful) error("HTTP ${response.code}")
-                response.body?.byteStream()?.use { input ->
-                    part.outputStream().use { output -> input.copyTo(output) }
-                } ?: error("Empty response")
+                val body = response.body ?: error("Empty response")
+                val total = body.contentLength() // -1 when the server doesn't say
+                body.byteStream().use { input ->
+                    part.outputStream().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        var done = 0L
+                        var reported = 0L
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            output.write(buffer, 0, n)
+                            done += n
+                            // Every 256 KB is smooth enough without recomposing on each read.
+                            if (done - reported >= 256 * 1024 || done == total) {
+                                reported = done
+                                onProgress(done, total)
+                            }
+                        }
+                        check(total < 0 || done == total) { "Incomplete download" }
+                    }
+                }
             }
             check(part.renameTo(target)) { "Couldn't save the update" }
             target

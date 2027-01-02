@@ -1,5 +1,10 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,6 +40,7 @@ fun UpdateAvailableDialog(
     info: UpdateInfo,
     installing: Boolean,
     message: String?,
+    downloaded: Pair<Long, Long>?,
     onInstallNow: () -> Unit,
     onLater: () -> Unit
 ) {
@@ -42,6 +48,7 @@ fun UpdateAvailableDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .fillMaxHeight(0.86f)
                 .clip(RoundedCornerShape(28.dp))
                 .background(Color(0xFF121318))
                 .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(28.dp))
@@ -65,6 +72,24 @@ fun UpdateAvailableDialog(
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.White.copy(alpha = 0.68f)
             )
+            Column(
+                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ReleaseNotes(info.notes)
+            }
+            downloaded?.let { (done, total) ->
+                val mb = { bytes: Long -> "%.1f MB".format(bytes / 1048576f) }
+                val bar = Modifier.fillMaxWidth().height(8.dp).clip(CircleShape)
+                if (total > 0) {
+                    val fraction = (done.toFloat() / total).coerceIn(0f, 1f)
+                    LinearProgressIndicator(progress = { fraction }, modifier = bar)
+                    Text("${(fraction * 100).toInt()}%  ·  ${mb(done)} of ${mb(total)}", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                } else {
+                    LinearProgressIndicator(modifier = bar)
+                    Text("${mb(done)} downloaded", color = Color.White, style = MaterialTheme.typography.labelMedium)
+                }
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
@@ -94,12 +119,32 @@ fun UpdateAvailableDialog(
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = if (installing) "Installing…" else "Install now",
+                        text = if (installing) "Updating…" else "Install now",
                         style = MaterialTheme.typography.labelLarge,
                         color = if (installing) Color.White.copy(alpha = 0.6f) else Color.White
                     )
                 }
             }
+        }
+    }
+}
+
+/** GitHub release markdown as plain headings, bullets and paragraphs. */
+@Composable
+private fun ReleaseNotes(notes: String) {
+    val lines = notes.lines().map { it.trim() }
+        .filter { it.isNotEmpty() && "Full Changelog" !in it && !it.all { c -> c == '-' } }
+    if (lines.isEmpty()) Text("No release notes for this version.", color = Color.White.copy(alpha = 0.68f))
+    lines.forEach { line ->
+        val text = line.replace(Regex("\\[([^\\]]+)]\\([^)]*\\)"), "$1").replace("**", "").replace("`", "")
+        when {
+            text.startsWith("#") -> Text(text.trimStart('#', ' '), color = Color.White, style = MaterialTheme.typography.titleMedium)
+            text.startsWith("- ") || text.startsWith("* ") -> Row {
+                Text("•", color = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(10.dp))
+                Text(text.drop(2), color = Color.White.copy(alpha = 0.84f), style = MaterialTheme.typography.bodyMedium)
+            }
+            else -> Text(text, color = Color.White.copy(alpha = 0.84f), style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

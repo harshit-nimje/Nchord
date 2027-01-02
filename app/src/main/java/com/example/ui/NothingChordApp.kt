@@ -235,6 +235,7 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
     var updateStatus by remember { mutableStateOf<String?>(null) }
     // The update the app found on launch, if GitHub has a newer release than this build.
     var pendingUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+    var updateDownloaded by remember { mutableStateOf<Pair<Long, Long>?>(null) }
     var updateInstalling by remember { mutableStateOf(false) }
     var updatePromptMessage by remember { mutableStateOf<String?>(null) }
     val updateScope = rememberCoroutineScope()
@@ -247,15 +248,9 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
             } else if (!UpdateChecker.isNewer(info.version, BuildConfig.VERSION_NAME)) {
                 updateStatus = "Up to date · v${BuildConfig.VERSION_NAME}"
             } else {
-                updateStatus = "Downloading v${info.version}…"
-                val apk = UpdateChecker.download(context, info)
-                if (apk == null) {
-                    updateStatus = "Download failed"
-                } else if (UpdateChecker.install(context, apk)) {
-                    updateStatus = "Installer opened for v${info.version}"
-                } else {
-                    updateStatus = "Allow installs for NChord, then tap Check again"
-                }
+                updateStatus = "v${info.version} available"
+                updatePromptMessage = null
+                pendingUpdate = info
             }
         }
     }
@@ -315,6 +310,7 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
             info = info,
             installing = updateInstalling,
             message = updatePromptMessage,
+            downloaded = updateDownloaded,
             onLater = {
                 if (!updateInstalling) {
                     pendingUpdate = null
@@ -325,7 +321,8 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
                 if (!updateInstalling) updateScope.launch {
                     updateInstalling = true
                     updatePromptMessage = "Downloading v${info.version}…"
-                    val apk = UpdateChecker.download(context, info)
+                    val apk = UpdateChecker.download(context, info) { done, total -> updateDownloaded = done to total }
+                    updateDownloaded = null
                     if (apk == null) {
                         updatePromptMessage = "Download failed. Check your connection and try again."
                     } else if (UpdateChecker.install(context, apk)) {
@@ -1346,6 +1343,8 @@ private fun AnimatedTabContent(
                 unplayableTrackIds = unplayableTrackIds,
                 hideUnplayableSongs = glyphSettings.hideUnplayableSongs,
                 tasteProfile = userTasteProfile,
+                onSmartFind = { q, n -> viewModel.smartFind(q, n) },
+                onSaveCrate = { name, tracks -> viewModel.saveCrate(name, tracks) },
                 onQueryChange = { viewModel.onSearchQueryChanged(it) },
                 onToggleSource = { viewModel.toggleSearchSource(it) },
                 onSelectFilter = { viewModel.setSearchFilter(it) },

@@ -1873,6 +1873,16 @@ class NothingChordViewModel(
         _uiState.update { it.copy(isFullPlayerOpen = open) }
     }
 
+    suspend fun smartFind(query: String, limit: Int): List<TrackItem> =
+        repository.searchStreamingCatalog(query, limit).getOrDefault(emptyList())
+
+    fun saveCrate(name: String, tracks: List<TrackItem>) {
+        viewModelScope.launch {
+            val playlist = repository.createUserPlaylist(name, "Smart search crate", syncToSpotify = false)
+            tracks.forEach { repository.addTrackToUserPlaylist(playlist.id, it) }
+        }
+    }
+
     fun onSearchQueryChanged(query: String) {
         _uiState.update { it.copy(searchQuery = query, searchError = null, searchNotice = null) }
         searchDebounceJob?.cancel()

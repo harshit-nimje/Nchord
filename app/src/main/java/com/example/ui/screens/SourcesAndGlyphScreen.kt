@@ -288,6 +288,9 @@ fun SourcesAndGlyphScreen(
             }
 
             1 -> {
+                item(key = "gemini") {
+                    SettingsSection("Smart search") { GeminiKeyCard() }
+                }
                 item(key = "google") {
                     SettingsSection("YouTube & backup") { com.example.ui.components.GoogleAccountCard() }
                 }

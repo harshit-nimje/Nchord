@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.material3.TextButton
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -110,8 +114,20 @@ fun SearchScreen(
     onSwipeAddToQueue: (TrackItem) -> Unit,
     onLongClickTrack: (TrackItem) -> Unit,
     modifier: Modifier = Modifier,
-    onOpenArtist: (String) -> Unit = {}
+    onOpenArtist: (String) -> Unit = {},
+    onSmartFind: suspend (String, Int) -> List<TrackItem> = { _, _ -> emptyList() },
+    onSaveCrate: (String, List<TrackItem>) -> Unit = { _, _ -> }
 ) {
+    if (SmartSearch.on) {
+        SmartSearchScreen(tasteProfile, onSmartFind, onPlayTrack, onSaveCrate, modifier)
+        return
+    }
+    val context = LocalContext.current
+    @Suppress("NAME_SHADOWING")
+    val onPlayTrack: (TrackItem, List<TrackItem>) -> Unit = { track, list ->
+        RecentSearches.add(context, uiState.searchQuery)
+        onPlayTrack(track, list)
+    }
     var showImportUrlDialog by remember { mutableStateOf(false) }
     val searchFocusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -157,6 +173,8 @@ fun SearchScreen(
                         )
                     },
                     trailingIcon = {
+                        Row {
+                        AiPill(onClick = { openSmart(uiState.searchQuery) })
                         if (uiState.searchQuery.isNotEmpty()) {
                             IconButton(
                                 onClick = { onQueryChange("") },
@@ -168,6 +186,7 @@ fun SearchScreen(
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                        }
                         }
                     },
                     colors = TextFieldDefaults.colors(
@@ -301,6 +320,7 @@ fun SearchScreen(
                 SearchIdleDiscoveryView(
                     onPickPrompt = onQueryChange,
                     onOpenImportUrl = { showImportUrlDialog = true },
+                    onOpenSmart = { openSmart("") },
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
@@ -738,12 +758,22 @@ private fun SearchTopMatchOriginalCard(
 private fun SearchIdleDiscoveryView(
     onPickPrompt: (String) -> Unit,
     onOpenImportUrl: () -> Unit,
+    onOpenSmart: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    var recents by remember { mutableStateOf(RecentSearches.get(context)) }
     Column(
-        modifier = modifier.padding(horizontal = 22.dp, vertical = 14.dp),
+        modifier = modifier
+            .verticalScroll(rememberScrollState())
+            .padding(start = 22.dp, end = 22.dp, top = 14.dp, bottom = 140.dp),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
+        SmartEntryCard(onOpenSmart)
+        if (recents.isNotEmpty()) {
+            RecentRow(recents, onPickPrompt) { RecentSearches.clear(context); recents = emptyList() }
+        }
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
