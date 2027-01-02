@@ -1,3 +1,14 @@
+# Nchord v4.5.2
+
+- Smart search crates now build song by song, and faster
+- The red wave starts where you tap
+- Queue opens on the song that's playing
+- Softer marquee edges and a calmer player backdrop
+- An update screen that fits its notes
+- Pest control on the bugs
+
+---
+
 # Nchord v3.2.0
 
 - Steadier playback time and lyric highlight

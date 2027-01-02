@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.sync.Semaphore
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Search
@@ -43,6 +47,9 @@ private val Red = Color(0xFFE10600)
 
 /** Held outside composition so a crate survives tab switches. */
 object SmartSearch {
+    var origin = Offset.Zero
+    var total by mutableStateOf(0)
+    var checked by mutableStateOf(0)
     var on by mutableStateOf(false)
     var visible by mutableStateOf(false)
     var wave by mutableStateOf(false)
@@ -57,51 +64,42 @@ object SmartSearch {
 
 private fun plain(s: String) = foldText(s).lowercase().filter { it.isLetterOrDigit() }
 private fun near(a: String, b: String) = plain(a).let { x -> plain(b).let { y -> x.isNotEmpty() && y.isNotEmpty() && (x in y || y in x) } }
-private val NOISE = Regex("karaoke|tribute|cover|made famous|type beat|sped up|slowed|8d", RegexOption.IGNORE_CASE)
-
-/** Gemini proposes, YouTube Music confirms each song is real, then Gemini rejects whatever misses the brief. */
+/** One Gemini call proposes; each song is confirmed on YouTube Music and shown as it lands. */
 private suspend fun build(
     key: String, ask: String, history: String, profile: UserTasteProfile,
     find: suspend (String, Int) -> List<TrackItem>
 ) = coroutineScope {
     val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-    val taste = profile.topAffinityArtists.take(12).joinToString()
     val plan = GeminiSmart.ask(key, """You are a strict music curator. Request: "$ask". Local hour: $hour.
 Explicit constraints (instrumental, language, era, genre, energy) are absolute and outrank taste.
-Listener likes: $taste. Use that only where it fits the request. Past feedback: $history
-Return JSON: {"title": short crate name, "brief": one short sentence,
-"songs": [25 real songs that satisfy every constraint, as {"t": title, "a": artist}],
-"queries": [3 specific YouTube Music searches that repeat the constraints]}""")
+Listener likes: ${profile.topAffinityArtists.take(12).joinToString()}. Past feedback: $history
+Return JSON: {"title": short crate name, "brief": one short sentence, "instrumental": true if no vocals wanted,
+"songs": [18 real songs, best fit first, as {"t": title, "a": artist, "v": true if it has vocals}]}
+Check every song against every constraint before listing it.""")
+    SmartSearch.title = plan.optString("title", "Your crate")
+    SmartSearch.brief = plan.optString("brief")
     val songs = plan.getJSONArray("songs")
-    val picks = (0 until songs.length()).map { songs.getJSONObject(it) }.chunked(8).flatMap { group ->
-        group.map { o ->
+    val gate = Semaphore(6)
+    val lookups = (0 until songs.length()).map { songs.getJSONObject(it) }
+        .filterNot { plan.optBoolean("instrumental") && it.optBoolean("v") }
+        .map { o ->
             async {
-                val t = o.optString("t"); val a = o.optString("a")
-                // The first hit is often a cover, so insist on both title and artist.
-                find("$t $a", 5).firstOrNull { near(it.title, t) && near(it.artist, a) }
+                gate.withPermit {
+                    val t = o.optString("t"); val a = o.optString("a")
+                    find("$t $a", 5).firstOrNull { near(it.title, t) && near(it.artist, a) }
+                }
             }
-        }.awaitAll().filterNotNull()
+        }
+    SmartSearch.total = lookups.size
+    lookups.forEach { job ->
+        val track = job.await()
+        SmartSearch.checked++
+        if (track != null && SmartSearch.crate.none { it.id == track.id }) {
+            SmartSearch.crate = SmartSearch.crate + track
+            delay(80)
+        }
     }
-    val q = plan.optJSONArray("queries")
-    val extra = (0 until (q?.length() ?: 0)).map { async { find(q!!.getString(it), 8) } }.awaitAll().flatten()
-    val pool = (picks + extra.filterNot { NOISE.containsMatchIn("${it.title} ${it.artist}") })
-        .distinctBy { songKey(it.title, it.artist) }.take(45)
-    check(pool.isNotEmpty()) { "Nothing playable found. Try describing it differently." }
-    val numbered = pool.mapIndexed { i, t ->
-        val m = SwipeModel.shared.match(t, hour, profile)
-        "$i. ${t.title} | ${t.artist}" + if (m.known) " | taste ${m.percent}%" else ""
-    }.joinToString("\n")
-    val verdict = GeminiSmart.ask(key, """Request: "$ask".
-Candidates:
-$numbered
-Return JSON {"keep": [indices]}: only songs that clearly satisfy every explicit constraint, best fit first.
-If unsure whether a song qualifies (for example whether it has vocals), drop it. Use taste only to order equal fits.""")
-        .getJSONArray("keep")
-    val perArtist = HashMap<String, Int>()
-    val crate = (0 until verdict.length()).mapNotNull { pool.getOrNull(verdict.optInt(it, -1)) }.distinct()
-        .filter { t -> perArtist.merge(plain(t.artist), 1, Int::plus)!! <= 3 }.take(20)
-    check(crate.isNotEmpty()) { "Nothing matched all of that. Try loosening it." }
-    Triple(plan.optString("title", "Your crate"), plan.optString("brief"), crate)
+    check(SmartSearch.crate.isNotEmpty()) { "Nothing matched all of that. Try loosening it." }
 }
 
 @Composable
@@ -127,12 +125,11 @@ fun SmartSearchScreen(
         val key = GeminiSmart.key(context)
         if (s.busy || s.text.isBlank()) return
         if (key.isBlank()) { s.error = "Add your free Gemini key in Settings, Accounts."; return }
-        s.busy = true; s.error = null
+        s.busy = true; s.error = null; s.crate = emptyList(); s.total = 0; s.checked = 0; s.vote = null
         scope.launch {
             try {
                 val history = GeminiSmart.prefs(context).getString("history", "").orEmpty()
-                val (t, b, c) = build(key, s.text, history, profile, find)
-                s.title = t; s.brief = b; s.crate = c; s.vote = null
+                build(key, s.text, history, profile, find)
             } catch (e: CancellationException) { throw e
             } catch (e: Exception) { s.error = e.message ?: "Smart search failed"
             } finally { s.busy = false }
@@ -148,7 +145,8 @@ fun SmartSearchScreen(
 
     // Without a content colour, unstyled text falls back to black on black.
     CompositionLocalProvider(LocalContentColor provides ink) {
-        Box(modifier.fillMaxSize()) {
+        var corner by remember { mutableStateOf(Offset.Zero) }
+        Box(modifier.fillMaxSize().onGloballyPositioned { corner = it.positionInRoot() }) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(22.dp, 0.dp, 22.dp, 160.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 item {
                     FrostedGlassCapsule(shape = CircleShape, modifier = Modifier.fillMaxWidth()) {
@@ -168,8 +166,9 @@ fun SmartSearchScreen(
                     }
                 }
                 if (s.busy) item {
-                    LinearProgressIndicator(Modifier.fillMaxWidth(), color = ink)
-                    Text("Finding songs, then checking each one fits…", Modifier.padding(top = 8.dp), color = dim, style = MaterialTheme.typography.bodySmall)
+                    if (s.total == 0) LinearProgressIndicator(Modifier.fillMaxWidth(), color = ink)
+                    else LinearProgressIndicator(progress = { s.checked.toFloat() / s.total }, modifier = Modifier.fillMaxWidth(), color = ink)
+                    Text(if (s.total == 0) "Reading the mood…" else "Building your crate · ${s.crate.size} songs", Modifier.padding(top = 8.dp), color = dim, style = MaterialTheme.typography.bodySmall)
                 }
                 s.error?.let { item { Text(it) } }
                 if (s.crate.isEmpty() && !s.busy) item {
@@ -186,7 +185,7 @@ fun SmartSearchScreen(
                     }
                     Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Button(onClick = { onPlay(s.crate.first(), s.crate) }, colors = ButtonDefaults.buttonColors(containerColor = ink, contentColor = MaterialTheme.colorScheme.background)) { Text("Play") }
-                        TextButton(onClick = { onSave(s.title, s.crate); saved = true }, enabled = !saved) { Text(if (saved) "Saved" else "Save", color = ink) }
+                        TextButton(onClick = { onSave(s.title, s.crate); saved = true }, enabled = !saved && !s.busy) { Text(if (saved) "Saved" else "Save", color = ink) }
                         Spacer(Modifier.weight(1f))
                         if (s.vote == null) {
                             TextButton(onClick = { rate(true) }) { Text("👍") }
@@ -194,8 +193,8 @@ fun SmartSearchScreen(
                         } else Text("Noted", color = dim)
                     }
                 }
-                itemsIndexed(s.crate) { i, t ->
-                    Row(Modifier.fillMaxWidth().clickable { onPlay(t, s.crate) }, verticalAlignment = Alignment.CenterVertically) {
+                itemsIndexed(s.crate, key = { _, t -> t.id }) { i, t ->
+                    Row(Modifier.animateItem().fillMaxWidth().clickable { onPlay(t, s.crate) }, verticalAlignment = Alignment.CenterVertically) {
                         AsyncImage(t.artworkUrl, null, Modifier.size(52.dp).clip(RoundedCornerShape(12.dp)), contentScale = ContentScale.Crop)
                         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
                             Text(t.title, maxLines = 1)
@@ -207,12 +206,13 @@ fun SmartSearchScreen(
             }
         if (sweep.value < 1f) Canvas(Modifier.matchParentSize()) {
             val step = 18.dp.toPx()
+            val from = s.origin - corner
             val front = sweep.value * hypot(size.width, size.height) * 1.2f
             var x = 0f
             while (x < size.width) {
                 var y = 0f
                 while (y < size.height) {
-                    val a = 1f - abs(hypot(size.width - x, y) - front) / (step * 5)
+                    val a = 1f - abs(hypot(x - from.x, y - from.y) - front) / (step * 5)
                     if (a > 0f) drawCircle(Red.copy(alpha = a), step * 0.22f * a, Offset(x, y))
                     y += step
                 }

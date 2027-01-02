@@ -24,7 +24,10 @@ object GeminiSmart {
         return http.newCall(b.build()).execute().use { it.code to it.body?.string().orEmpty() }
     }
 
+    private var cached: Pair<String, List<String>>? = null
+
     private fun models(key: String): List<String> {
+        cached?.let { if (it.first == key) return it.second }
         val (code, text) = call(key, "$ROOT/models?pageSize=200")
         check(code == 200) { if (code in listOf(400, 401, 403)) "Gemini rejected this key" else "Gemini error $code" }
         val a = JSONObject(text).getJSONArray("models")
@@ -35,6 +38,7 @@ object GeminiSmart {
             .filter { "gemini" in it && "flash" in it && !skip.containsMatchIn(it) }
             // Lite has the most free quota; then stable before preview, newest first.
             .sortedWith(compareBy<String> { "lite" !in it }.thenBy { "preview" in it }.thenByDescending { it })
+            .also { cached = key to it }
     }
 
     suspend fun ask(key: String, prompt: String): JSONObject = withContext(Dispatchers.IO) {

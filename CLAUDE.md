@@ -74,3 +74,10 @@ This codebase is ~31k lines of Kotlin and five files hold half of it. **Never `c
 - The swipe deck's cards are `PreviewCard`; `SwipeModel` is a process-wide singleton persisted through `SwipeStore`.
 - `PreviewApi` searches external APIs; the deck is rebuilt by `loadDeck()` whenever it drops below 8 cards.
 - Never commit a keystore, `.env`, or a real API key.
+
+## Changelog (required for every update)
+
+- Before tagging, add a `# Nchord vX.Y.Z` section to the TOP of `RELEASE_NOTES.md`, ending with `---`. CI fails without it.
+- Short plain-English bullets for the listener. It is shown in the in-app update overlay.
+- For bug fixes, write one quirky line instead of listing them, e.g. "Bugs terminated.", "Pest control on the bugs",
+  "We would be in utopia if it weren't for these bugs".

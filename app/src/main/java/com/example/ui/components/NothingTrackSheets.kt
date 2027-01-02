@@ -966,48 +966,24 @@ fun ImportPlaylistUrlDialog(
                 .clip(RoundedCornerShape(28.dp))
                 .background(Color(0xFF121318))
                 .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(28.dp))
-                .padding(24.dp)
+                .padding(20.dp)
                 .testTag("import_playlist_dialog_card"),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
+                Text(
+                    text = "Import playlist",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = Color.White,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f)
+                )
+                // The pill never shrinks, so "Paste" stays on one line whatever the title does.
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(11.dp))
-                            .background(Color.White.copy(alpha = 0.08f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Link,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Column {
-                        Text(
-                            text = "Import Playlist",
-                            style = MaterialTheme.typography.headlineSmall,
-                            color = Color.White
-                        )
-                        Text(
-                            text = "SPOTIFY • YOUTUBE MUSIC",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White.copy(alpha = 0.5f)
-                        )
-                    }
-                }
-
-                Box(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .clip(CircleShape)
@@ -1018,34 +994,26 @@ fun ImportPlaylistUrlDialog(
                                 urlInput = clipText
                             }
                         }
-                        .padding(horizontal = 12.dp, vertical = 7.dp)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
                         .testTag("paste_playlist_url_button"),
-                    contentAlignment = Alignment.Center
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.ContentPaste,
-                            contentDescription = "Paste link",
-                            tint = Color.White,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = "Paste",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Filled.ContentPaste,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = "Paste",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
-
-            Text(
-                text = "Paste any public Spotify (open.spotify.com/playlist/…) or YouTube Music (music.youtube.com/playlist?list=…) link to sync its full tracklist into your Library.",
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.68f)
-            )
 
             OutlinedTextField(
                 value = urlInput,
@@ -1053,7 +1021,7 @@ fun ImportPlaylistUrlDialog(
                 singleLine = true,
                 placeholder = {
                     Text(
-                        text = "https://open.spotify.com/playlist/...",
+                        text = "Spotify or YouTube Music playlist link",
                         color = Color.White.copy(alpha = 0.36f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -1094,7 +1062,7 @@ fun ImportPlaylistUrlDialog(
                     ),
                     modifier = Modifier.testTag("confirm_import_playlist_url")
                 ) {
-                    Text("Sync Playlist")
+                    Text("Sync")
                 }
             }
         }

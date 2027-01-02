@@ -805,12 +805,12 @@ private fun SearchIdleDiscoveryView(
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Import Spotify or YouTube Music URL",
+                    text = "Import playlist",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onBackground
                 )
                 Text(
-                    text = "Sync any public playlist link for full ad-free playback",
+                    text = "Spotify or YouTube Music link",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

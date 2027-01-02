@@ -1,5 +1,10 @@
 package com.example.ui.components
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.rememberScrollState
@@ -48,7 +53,7 @@ fun UpdateAvailableDialog(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.86f)
+                .heightIn(max = 560.dp)
                 .clip(RoundedCornerShape(28.dp))
                 .background(Color(0xFF121318))
                 .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(28.dp))
@@ -68,15 +73,19 @@ fun UpdateAvailableDialog(
                 color = Color.White
             )
             Text(
-                text = message ?: "A newer version is ready to install.",
+                text = message ?: "Here's what changed.",
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.White.copy(alpha = 0.68f)
             )
             Column(
-                modifier = Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                modifier = Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                ReleaseNotes(info.notes)
+                var expanded by remember { mutableStateOf(false) }
+                val lines = info.notes.lines().filter { it.isNotBlank() && "Full Changelog" !in it }
+                ReleaseNotes(if (expanded) info.notes else lines.take(7).joinToString("\n"))
+                if (!expanded && lines.size > 7) Text("Read more", color = Color.White, style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.clip(CircleShape).clickable { expanded = true }.padding(vertical = 10.dp))
             }
             downloaded?.let { (done, total) ->
                 val mb = { bytes: Long -> "%.1f MB".format(bytes / 1048576f) }

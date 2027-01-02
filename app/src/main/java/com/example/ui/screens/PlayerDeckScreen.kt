@@ -979,9 +979,14 @@ fun FullScreenNothingPlayer(
                                                 (q.isPlayable && q.id !in unplayableTrackIds) || q.id in downloadedTrackIds
                                             }
                                         }
+                                        val current = visibleQueue.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
+                                        val queueState = rememberLazyListState(initialFirstVisibleItemIndex = current)
+                                        LaunchedEffect(track.id) { queueState.animateScrollToItem(current) }
                                         LazyColumn(
+                                            state = queueState,
                                             modifier = Modifier.fillMaxSize(),
-                                            contentPadding = PaddingValues(vertical = 8.dp),
+                                            // Room below so even the last song can reach the top.
+                                            contentPadding = PaddingValues(top = 8.dp, bottom = 420.dp),
                                             verticalArrangement = Arrangement.spacedBy(2.dp)
                                         ) {
                                             itemsIndexed(

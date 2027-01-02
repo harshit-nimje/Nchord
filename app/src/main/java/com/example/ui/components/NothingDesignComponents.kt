@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.SystemClock
@@ -1541,7 +1544,17 @@ fun NothingSlowMarqueeText(
             maxLines = 1,
             softWrap = false,
             overflow = TextOverflow.Clip,
-            modifier = modifier.basicMarquee(
+            modifier = modifier
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    val edge = (14.dp.toPx() / size.width).coerceAtMost(0.25f)
+                    drawRect(
+                        Brush.horizontalGradient(0f to Color.Transparent, edge to Color.Black, 1f - edge to Color.Black, 1f to Color.Transparent),
+                        blendMode = BlendMode.DstIn
+                    )
+                }
+                .basicMarquee(
                 iterations = Int.MAX_VALUE,
                 repeatDelayMillis = 3000,
                 initialDelayMillis = 3000,

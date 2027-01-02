@@ -118,28 +118,14 @@ fun NothingParticleMatrixBackdrop(
         }
 
         // x, y, radius squared per blob. Unrelated speeds, so the pattern never visibly repeats.
-        val blobs = if (!gooey) null else FloatArray(GOO_BLOBS * 3).also { b ->
-            val g = gooSeconds
-            for (i in 0 until GOO_BLOBS) {
-                val j = i * 3
-                val sp = 0.055f + i * 0.011f
-                // Two frequencies per axis: a drifting curve with no visible loop, never a
-                // straight sweep, and each blob moves at its own speed.
-                b[j] = size.width * (0.5f + 0.34f * sin(g * sp + phase[j]) + 0.12f * sin(g * sp * 1.7f + phase[j + 1]))
-                b[j + 1] = cutoff * (0.5f + 0.34f * sin(g * sp * 0.8f + phase[j + 1]) + 0.12f * sin(g * sp * 1.3f + phase[j]))
-                // Breathing radius: large, but only briefly — never parked at full size.
-                val breath = 0.5f + 0.5f * sin(g * 0.12f + phase[j + 2])
-                val r = (34f + 44f * breath * breath) * density
-                b[j + 2] = r * r
-            }
-        }
+        val blobs: FloatArray? = null
 
         var y = gap / 2f
         while (y < size.height) {
             val fade = ((cutoff - y) / (60f * density)).coerceIn(0f, 1f)
             var x = gap / 2f
             while (x < size.width) {
-                val swell = (sin(x / (70f * density) + t * 0.9f) +
+                val swell = if (gooey) 0f else (sin(x / (70f * density) + t * 0.9f) +
                     sin(y / (95f * density) - t * 0.6f + x / (210f * density)) + 2f) / 4f
                 var ripple = 0f
                 if (beatMap != null && fade > 0f) {
