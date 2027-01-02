@@ -24,7 +24,7 @@ import kotlin.math.sqrt
 
 private const val RIPPLE_MS = 1_800L
 private const val PULSE_MS = 160L
-private const val GOO_BLOBS = 6
+private const val GOO_BLOBS = 5
 
 /**
  * A quiet dot ocean. Slow swells all the time; each real drum hit sends one ripple off the cover's edge.
@@ -122,9 +122,12 @@ fun NothingParticleMatrixBackdrop(
             val g = gooSeconds
             for (i in 0 until GOO_BLOBS) {
                 val j = i * 3
-                b[j] = size.width * (0.5f + 0.46f * sin(g * (0.11f + i * 0.023f) + phase[j]))
-                b[j + 1] = cutoff * (0.5f + 0.48f * sin(g * (0.083f + i * 0.017f) + phase[j + 1]))
-                val r = (58f + 18f * sin(g * 0.21f + phase[j + 2])) * density
+                // Slower, shorter paths keep the goo in the middle band instead of crossing the cover.
+                b[j] = size.width * (0.5f + 0.40f * sin(g * (0.070f + i * 0.019f) + phase[j]))
+                b[j + 1] = cutoff * (0.5f + 0.42f * sin(g * (0.055f + i * 0.013f) + phase[j + 1]))
+                // Breathing radius: a blob swells to its largest only briefly, never parked there.
+                val breath = 0.5f + 0.5f * sin(g * 0.14f + phase[j + 2])
+                val r = (16f + 26f * breath * breath) * density
                 b[j + 2] = r * r
             }
         }
@@ -167,9 +170,9 @@ fun NothingParticleMatrixBackdrop(
                     val goo = edge * edge * (3f - 2f * edge) * fade
                     drawCircle(
                         color = accentColor,
-                        radius = (1.4f + goo * 2.8f) * density,
+                        radius = (1.3f + goo * 2.2f) * density,
                         center = Offset(x, y),
-                        alpha = alpha * (0.11f + goo * 0.45f)
+                        alpha = alpha * (0.09f + goo * 0.30f)
                     )
                 } else drawCircle(
                     color = accentColor,

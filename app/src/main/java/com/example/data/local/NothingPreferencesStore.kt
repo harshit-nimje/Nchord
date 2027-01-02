@@ -47,6 +47,9 @@ class NothingPreferencesStore(private val context: Context) {
         val EQ_ENABLED = booleanPreferencesKey("eq_enabled")
         val EQ_BANDS = stringPreferencesKey("eq_bands_csv")
         val UNPLAYABLE_TRACK_IDS = stringPreferencesKey("unplayable_track_ids_csv")
+        val SHUFFLE_ENABLED = booleanPreferencesKey("shuffle_enabled")
+        val FLOW_SHUFFLE = booleanPreferencesKey("flow_shuffle")
+        val REPEAT_MODE = stringPreferencesKey("repeat_mode")
         val HIDDEN_HOME_PLAYLIST_KEYS = stringPreferencesKey("hidden_home_playlist_keys_csv")
 
         val PKCE_VERIFIER = stringPreferencesKey("spotify_pkce_verifier")
@@ -106,7 +109,12 @@ class NothingPreferencesStore(private val context: Context) {
             endlessFlowEnabled = prefs[Keys.ENDLESS_FLOW_ENABLED] ?: false,
             spatialEnabled = prefs[Keys.SPATIAL_ENABLED] ?: false,
             loudnessEnabled = prefs[Keys.LOUDNESS_ENABLED] ?: false,
-            swipeRightAddsToLiked = prefs[Keys.SWIPE_RIGHT_ADDS_TO_LIKED] ?: true
+            swipeRightAddsToLiked = prefs[Keys.SWIPE_RIGHT_ADDS_TO_LIKED] ?: true,
+            shuffleEnabled = prefs[Keys.SHUFFLE_ENABLED] ?: false,
+            flowShuffle = prefs[Keys.FLOW_SHUFFLE] ?: false,
+            repeatMode = runCatching {
+                com.example.data.model.RepeatModeState.valueOf(prefs[Keys.REPEAT_MODE] ?: "OFF")
+            }.getOrDefault(com.example.data.model.RepeatModeState.OFF)
         )
     }
 
@@ -223,6 +231,18 @@ class NothingPreferencesStore(private val context: Context) {
 
     suspend fun setLoudnessEnabled(enabled: Boolean) {
         context.nothingDataStore.edit { it[Keys.LOUDNESS_ENABLED] = enabled }
+    }
+
+    suspend fun setShuffleEnabled(enabled: Boolean) {
+        context.nothingDataStore.edit { it[Keys.SHUFFLE_ENABLED] = enabled }
+    }
+
+    suspend fun setFlowShuffle(enabled: Boolean) {
+        context.nothingDataStore.edit { it[Keys.FLOW_SHUFFLE] = enabled }
+    }
+
+    suspend fun setRepeatMode(mode: com.example.data.model.RepeatModeState) {
+        context.nothingDataStore.edit { it[Keys.REPEAT_MODE] = mode.name }
     }
 
     suspend fun setSwipeRightAddsToLiked(enabled: Boolean) {

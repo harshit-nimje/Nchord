@@ -348,5 +348,9 @@ data class GlyphSettings(
     val spatialEnabled: Boolean = false,
     val loudnessEnabled: Boolean = false,
     val swipeRightAddsToLiked: Boolean = true,
-    val favoriteArtists: List<String> = emptyList()
+    val favoriteArtists: List<String> = emptyList(),
+    // Playback mode the listener last picked: kept until they change it.
+    val shuffleEnabled: Boolean = false,
+    val flowShuffle: Boolean = false,
+    val repeatMode: RepeatModeState = RepeatModeState.OFF
 )

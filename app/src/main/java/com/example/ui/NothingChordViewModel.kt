@@ -59,6 +59,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
+/** How close to the end of the current song the next one is pre-warmed. */
+private const val PREWARM_LEAD_MS = 20_000L
+
 class NothingChordViewModel(
     private val appContext: Context,
     private val repository: NothingMusicRepository,
@@ -409,7 +412,30 @@ class NothingChordViewModel(
         viewModelScope.launch {
             val initialSettings = repository.glyphSettingsFlow.first()
             audioEngine.setPlaybackSpeed(initialSettings.playbackSpeed)
+            // The playback mode the listener last picked comes back on launch.
+            _uiState.update {
+                it.copy(
+                    shuffleEnabled = initialSettings.shuffleEnabled,
+                    flowShuffle = initialSettings.flowShuffle,
+                    repeatMode = initialSettings.repeatMode
+                )
+            }
             _isInitialPrefsLoaded.value = true
+        }
+        // Pre-warm the next song as the current one nears its end, so the hand-off is instant.
+        viewModelScope.launch {
+            var warmedFor: String? = null
+            audioState.collect { s ->
+                val track = s.currentTrack ?: return@collect
+                if (!s.isPlaying || s.durationMs <= 0L) return@collect
+                if (s.durationMs - s.currentPositionMs > PREWARM_LEAD_MS) return@collect
+                if (warmedFor == track.id) return@collect
+                warmedFor = track.id
+                val state = _uiState.value
+                state.queue.getOrNull(state.currentQueueIndex + 1)?.let { next ->
+                    launch { repository.prewarmTrackStream(next) }
+                }
+            }
         }
         viewModelScope.launch {
             combine(repository.eqEnabledFlow, repository.eqBandsFlow) { enabled, bands -> enabled to bands }
@@ -2562,6 +2588,10 @@ class NothingChordViewModel(
         val shuffle = !state.shuffleEnabled && !state.flowShuffle
         val flow = state.shuffleEnabled
         _uiState.update { it.copy(shuffleEnabled = shuffle, flowShuffle = flow) }
+        viewModelScope.launch {
+            repository.setShuffleEnabled(shuffle)
+            repository.setFlowShuffle(flow)
+        }
         emitFeedback(if (shuffle) "Shuffle" else if (flow) "Flow Shuffle" else "Playing in order")
         // Nothing to shuffle in a one-song queue: pull from Liked.
         if (shuffle && state.queue.size <= 1) {
@@ -2605,6 +2635,7 @@ class NothingChordViewModel(
             RepeatModeState.ONE -> RepeatModeState.OFF
         }
         _uiState.update { it.copy(repeatMode = next) }
+        viewModelScope.launch { repository.setRepeatMode(next) }
         emitFeedback(
             when (next) {
                 RepeatModeState.OFF -> "Repeat Off"
