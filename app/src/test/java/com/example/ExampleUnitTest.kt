@@ -186,7 +186,7 @@ class ExampleUnitTest {
         )
 
         val scopes = com.example.data.remote.NetworkModule.SPOTIFY_SCOPES.split(" ")
-        assertFalse("Unused write scope user-library-modify must be removed", scopes.contains("user-library-modify"))
+        assertTrue("Liked songs sync needs user-library-modify", scopes.contains("user-library-modify"))
         assertFalse("Unused write scope playlist-modify-public must be removed", scopes.contains("playlist-modify-public"))
         assertFalse("Unused write scope playlist-modify-private must be removed", scopes.contains("playlist-modify-private"))
         assertTrue("Required read scope user-library-read must remain", scopes.contains("user-library-read"))

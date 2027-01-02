@@ -95,7 +95,7 @@ class ExampleRobolectricTest {
         val scopes = authUri.getQueryParameter("scope").orEmpty()
         assertTrue(scopes.contains("user-library-read"))
         assertTrue(scopes.contains("user-modify-playback-state"))
-        org.junit.Assert.assertFalse(scopes.contains("user-library-modify"))
+        assertTrue(scopes.contains("user-library-modify"))
         org.junit.Assert.assertFalse(scopes.contains("playlist-modify-private"))
     }
 
