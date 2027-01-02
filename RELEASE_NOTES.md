@@ -1,3 +1,11 @@
+# Nchord v4.5.3
+
+- Marquee edge fade only on text that really overflows and scrolls
+- Fade on the trailing edge only, reaching further into the text
+- Static titles and labels no longer lose their first letters
+
+---
+
 # Nchord v4.5.2
 
 - Smart search crates now build song by song, and faster
