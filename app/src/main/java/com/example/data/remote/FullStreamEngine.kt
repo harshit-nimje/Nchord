@@ -953,7 +953,9 @@ object FullStreamEngine {
         // 2. Race Lossless FLAC, Official Catalog CDN, & Verified YouTube Music concurrently (zero sequential bottleneck!)
         val resolved: ResolvedStreamResult = run {
             val dabStudioJob = resolveScope.async {
-                if (effectiveAttempt <= 1) findLossless(track) else null
+                // Lossless is probed only when the tier asks for it: on a lower tier or a speaker
+                // output the probe would be a wasted round trip on every song.
+                if (effectiveAttempt <= 1 && qualityTier == AudioQualityTier.LOSSLESS_LDAC) findLossless(track) else null
             }
             val saavnJob = resolveScope.async {
                 if (effectiveAttempt == 0 && hadDirectSaavnUrl && !existingUrl.isNullOrBlank()) {
@@ -1601,6 +1603,78 @@ object FullStreamEngine {
             collectMusicResponsiveRenderers(root, results, limit)
             return results
         }
+    }
+
+    /** YouTube Music's own autoplay mix for [track]. Anonymous, so it works in guest mode. */
+    suspend fun fetchRadio(track: TrackItem): List<TrackItem> = withContext(Dispatchers.IO) {
+        runCatching {
+            val videoId = track.youtubeVideoId?.takeIf { it.isNotBlank() }
+                ?: findCanonicalInnerTubeVideoId(track.title, track.artist, track.album, track.durationMs)
+                ?: return@runCatching emptyList<TrackItem>()
+            val payload = JSONObject()
+                .put(
+                    "context",
+                    JSONObject().put(
+                        "client",
+                        JSONObject().put("clientName", "WEB_REMIX").put("clientVersion", "1.20250312.01.00")
+                            .put("hl", "en").put("gl", "US")
+                    )
+                )
+                .put("videoId", videoId)
+                .put("playlistId", "RDAMVM$videoId")
+                .put("isAudioOnly", true)
+            val req = Request.Builder()
+                .url("https://music.youtube.com/youtubei/v1/next?prettyPrint=false")
+                .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36")
+                .header("Origin", "https://music.youtube.com")
+                .header("Referer", "https://music.youtube.com/")
+                .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+                .build()
+            NetworkModule.fastHttpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) emptyList()
+                else ArrayList<TrackItem>().also {
+                    collectRadio(JSONObject(resp.body?.string().orEmpty()), it)
+                }.filter { it.youtubeVideoId != videoId }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun collectRadio(node: Any?, out: MutableList<TrackItem>) {
+        when (node) {
+            is JSONObject -> {
+                val item = node.optJSONObject("playlistPanelVideoRenderer")
+                if (item != null) parseRadioItem(item)?.let { out.add(it) }
+                else node.keys().forEach { collectRadio(node.opt(it), out) }
+            }
+            is JSONArray -> for (i in 0 until node.length()) collectRadio(node.opt(i), out)
+        }
+    }
+
+    private fun parseRadioItem(item: JSONObject): TrackItem? {
+        fun runs(key: String): String {
+            val list = item.optJSONObject(key)?.optJSONArray("runs") ?: return ""
+            return (0 until list.length()).joinToString("") { list.optJSONObject(it)?.optString("text").orEmpty() }
+        }
+        val videoId = item.optString("videoId").takeIf { it.isNotBlank() } ?: return null
+        val title = runs("title").trim().takeIf { it.isNotBlank() } ?: return null
+        // "Artist • Album • 2019"
+        val byline = runs("longBylineText").split("•").map { it.trim() }
+        val durationMs = parseDurationTextMs(runs("lengthText")) ?: 210_000L
+        if (durationMs < 45_000L) return null
+        val thumbs = item.optJSONObject("thumbnail")?.optJSONArray("thumbnails")
+        val art = thumbs?.optJSONObject(thumbs.length() - 1)?.optString("url").orEmpty()
+        return TrackItem(
+            id = "ytm_$videoId",
+            title = title,
+            artist = byline.getOrNull(0)?.ifBlank { null } ?: "Artist",
+            album = byline.getOrNull(1)?.ifBlank { null } ?: "YouTube Music",
+            artworkUrl = art.replace(Regex("=w\\d+-h\\d+.*"), "=w544-h544-l90-rj"),
+            audioStreamUrl = null,
+            durationMs = durationMs,
+            sourceType = AudioSourceType.YTM_ADFREE,
+            youtubeVideoId = videoId,
+            streamQualityBadge = "YTM"
+        )
     }
 
     private fun fetchInnerTubePlaylistTracks(listId: String): List<TrackItem> {

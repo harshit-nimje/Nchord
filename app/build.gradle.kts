@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.nothingchord.vxqrlp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 22
-    versionName = "4.4.1"
+    versionCode = 23
+    versionName = "4.4.2"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -156,6 +156,7 @@ dependencies {
   implementation(libs.androidx.media3.exoplayer)
   implementation(libs.androidx.media3.common)
   implementation(libs.androidx.media3.datasource)
+  implementation(libs.androidx.media3.database)
   // implementation(libs.play.services.location)
   implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)

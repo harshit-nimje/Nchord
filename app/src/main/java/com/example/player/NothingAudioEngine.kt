@@ -64,6 +64,8 @@ import java.io.FileInputStream
 
 private val IDLE_SPECTRUM = List(12) { 0.08f }
 private val IDLE_SIX_BANDS = List(6) { 0.08f }
+private const val LONG_INTERRUPTION_MS = 10 * 60_000L
+private const val RECONNECT_MS = 2 * 60_000L
 
 @Immutable
 data class AudioEngineState(
@@ -172,12 +174,15 @@ class NothingAudioEngine(private val context: Context) {
         override fun onReceive(ctx: Context?, intent: Intent?) {
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
                 engineScope.launch {
+                    val wasPlaying = _state.value.isPlaying
                     pauseInternal(abandonFocus = true, clearResumeFlag = true)
+                    if (wasPlaying) unpluggedAt = SystemClock.elapsedRealtime()
                 }
             }
         }
     }
 
+    private var unpluggedAt = 0L
     var onTrackEnded: (() -> Unit)? = null
     var onSkipPrevious: (() -> Unit)? = null
     var onSkipNext: (() -> Unit)? = null
@@ -215,10 +220,26 @@ class NothingAudioEngine(private val context: Context) {
     }.getOrNull()
 
     init {
-        engineScope.launch { AudioOutput.preferred.collect { player?.setPreferredAudioDevice(it) } }
+        engineScope.launch { AudioOutput.preferred.collect { player?.setPreferredAudioDevice(it); com.example.audio.OutputCapability.refresh(context) } }
         audioManager?.registerAudioDeviceCallback(object : android.media.AudioDeviceCallback() {
+            override fun onAudioDevicesAdded(added: Array<out android.media.AudioDeviceInfo>) {
+                com.example.audio.OutputCapability.refresh(context)
+                val headset = added.any {
+                    it.isSink && (it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                        it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                        it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET)
+                }
+                // Headphones back soon after they dropped: carry on.
+                if (!headset || unpluggedAt == 0L || SystemClock.elapsedRealtime() - unpluggedAt > RECONNECT_MS) return
+                engineScope.launch {
+                    delay(1_200L) // let the audio route settle
+                    if (unpluggedAt != 0L && !_state.value.isPlaying) togglePlayPause()
+                }
+            }
+
             override fun onAudioDevicesRemoved(removed: Array<out android.media.AudioDeviceInfo>) {
                 if (removed.any { it.id == AudioOutput.preferred.value?.id }) AudioOutput.preferred.value = null
+                com.example.audio.OutputCapability.refresh(context)
             }
         }, null)
         NothingMediaPlaybackService.actionHandler = { action ->
@@ -439,6 +460,11 @@ class NothingAudioEngine(private val context: Context) {
         syncSystemMediaSession(_state.value.currentTrack, playing, positionMs, durationMs, publishNotification = changed)
     }
 
+    /** Where the next prepared stream should start. */
+    fun resumeFrom(positionMs: Long) {
+        resumeAtMs = positionMs
+    }
+
     fun playTrack(
         track: TrackItem,
         resolved: ResolvedStreamResult,
@@ -515,7 +541,7 @@ class NothingAudioEngine(private val context: Context) {
                 playerListener(p, myToken, track, resolved, resolvedUrl, telemetry, qualityTier, bitPerfectUsb, allowRetryCallback)
             }
             exo.addListener(listenerFor(exo))
-            exo.setMediaSource(buildMediaSource(context, resolvedUrl, resolved.requestHeaders))
+            exo.setMediaSource(buildMediaSource(context, track.id, resolvedUrl, resolved.requestHeaders))
             player = exo
             exo.prepare()
 
@@ -642,7 +668,17 @@ class NothingAudioEngine(private val context: Context) {
                             )
                             progressJob?.cancel()
                             dropLocks()
+                            if (resolvedUrl.startsWith("http") && resolved.containerLabel != PlayCache.LABEL) {
+                                cleanupScope.launch {
+                                    PlayCache.remember(
+                                        context.applicationContext, track.id, resolved, resolvedUrl,
+                                        httpFactory(resolved.requestHeaders)
+                                    )
+                                }
+                            }
                             onTrackEnded?.invoke()
+                            // Nothing followed: hand audio focus back so other apps can carry on.
+                            if (!_state.value.isPlaying && !_state.value.isBuffering) abandonAudioFocusInternal()
                         }
                     }
                 }
@@ -664,6 +700,7 @@ class NothingAudioEngine(private val context: Context) {
                 override fun onPlayerError(error: PlaybackException) {
                     if (myToken != activeSessionToken) return
                     Log.e("NothingAudioEngine", "ExoPlayer error code=${error.errorCode} message=${error.message}")
+                    if (resolved.containerLabel == PlayCache.LABEL) PlayCache.forget(context.applicationContext, track.id)
                     // Retries continue from here, not 0:00.
                     resumeAtMs = maxOf(resumeAtMs, _state.value.currentPositionMs)
                     prepareWatchdogJob?.cancel()
@@ -730,7 +767,7 @@ class NothingAudioEngine(private val context: Context) {
                 next.volume = 0f
                 next.setPreferredAudioDevice(AudioOutput.preferred.value)
                 var target = old.currentPosition + 4_000L
-                next.setMediaSource(buildMediaSource(context, url, resolved.requestHeaders))
+                next.setMediaSource(buildMediaSource(context, trackId, url, resolved.requestHeaders))
                 next.seekTo(target)
                 next.prepare()
                 for (attempt in 0..1) {
@@ -984,11 +1021,15 @@ class NothingAudioEngine(private val context: Context) {
         }
     }
 
+    private var interruptedAt = 0L
+
     private fun handleAudioFocusChange(focusChange: Int) {
         val mp = player ?: return
         when (focusChange) {
             AudioManager.AUDIOFOCUS_LOSS -> {
                 hasAudioFocus = false
+                // Another app took over while this song was still loading: stay quiet.
+                if (!isPrepared) pauseRequested = true
                 pauseInternal(abandonFocus = true, clearResumeFlag = true)
             }
             AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
@@ -996,6 +1037,7 @@ class NothingAudioEngine(private val context: Context) {
                 val wasPlaying = _state.value.isPlaying || runCatching { mp.isPlaying }.getOrDefault(false)
                 if (wasPlaying) {
                     resumeOnFocusGain = true
+                    interruptedAt = SystemClock.elapsedRealtime()
                     pauseInternal(abandonFocus = false, clearResumeFlag = false)
                 }
             }
@@ -1013,6 +1055,12 @@ class NothingAudioEngine(private val context: Context) {
                 }
                 if (resumeOnFocusGain && !_state.value.isPlaying) {
                     resumeOnFocusGain = false
+                    val away = if (interruptedAt > 0L) SystemClock.elapsedRealtime() - interruptedAt else 0L
+                    interruptedAt = 0L
+                    // After a long call or video, starting by itself would be a surprise.
+                    if (away > LONG_INTERRUPTION_MS) return
+                    // Step back a little so the words cut off by the interruption are heard.
+                    if (away > 3_000L && isPrepared) seekTo((mp.currentPosition - 1_500L).coerceAtLeast(0L))
                     resumeInternal()
                 }
             }
@@ -1020,6 +1068,7 @@ class NothingAudioEngine(private val context: Context) {
     }
 
     fun togglePlayPause(): Boolean {
+        unpluggedAt = 0L
         if (isRemote) {
             val now = _state.value
             if (now.isBuffering) {
@@ -1214,6 +1263,7 @@ class NothingAudioEngine(private val context: Context) {
     }
 
     private fun releasePlayerOnly() {
+        unpluggedAt = 0L
         if (isRemote) {
             SpotifyWebPlayer.command("pause")
             isRemote = false
@@ -1268,8 +1318,18 @@ class NothingAudioEngine(private val context: Context) {
      * headers (the stream hosts check the User-Agent); local paths and content:// stay on the
      * default data source.
      */
+    private fun httpFactory(requestHeaders: Map<String, String>) =
+        DefaultHttpDataSource.Factory().setDefaultRequestProperties(
+            requestHeaders.ifEmpty {
+                mapOf(
+                    "User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36"
+                )
+            }
+        )
+
     private fun buildMediaSource(
         context: Context,
+        trackId: String,
         resolvedUrl: String,
         requestHeaders: Map<String, String>,
     ): MediaSource {
@@ -1281,13 +1341,12 @@ class NothingAudioEngine(private val context: Context) {
         val item = MediaItem.Builder().setUri(uri).build()
         return when (uri.scheme?.lowercase()) {
             "http", "https" -> {
-                val headers = requestHeaders.ifEmpty {
-                    mapOf(
-                        "User-Agent" to "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/131.0.0.0 Mobile Safari/537.36"
-                    )
-                }
-                DefaultMediaSourceFactory(DefaultHttpDataSource.Factory().setDefaultRequestProperties(headers))
-                    .createMediaSource(item)
+                val http = httpFactory(requestHeaders)
+                // Playlists (HLS/DASH) are many files; only single-file streams are kept.
+                val path = uri.path.orEmpty()
+                val source = if (path.endsWith(".m3u8") || path.endsWith(".mpd")) http
+                else PlayCache.factory(context.applicationContext, http, trackId, resolvedUrl)
+                DefaultMediaSourceFactory(source).createMediaSource(item)
             }
             else -> DefaultMediaSourceFactory(context).createMediaSource(item)
         }

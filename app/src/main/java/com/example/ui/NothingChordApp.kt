@@ -475,7 +475,7 @@ fun NothingChordApp(viewModel: NothingChordViewModel) {
             onDownloadOffline = { viewModel.downloadTrackOffline(menuTrack) },
             onRemoveOffline = { viewModel.removeOfflineDownload(menuTrack) },
             onSetSleepTimer = { viewModel.setSleepTimer(it) },
-            onPlayNow = { viewModel.playTrackFromContext(menuTrack) },
+            onPlayNow = { viewModel.playRadio(menuTrack) },
             onPlayNext = { viewModel.playTrackNext(menuTrack) },
             onAddToQueue = { viewModel.addTrackToQueueEnd(menuTrack) },
             onOpenAddToPlaylist = { viewModel.openAddToPlaylistSheet(menuTrack) },
@@ -1321,7 +1321,10 @@ private fun AnimatedTabContent(
                 onFillCrate = { viewModel.fillCrate(it) },
                 onDeleteCarouselPlaylist = { viewModel.deleteCarouselPlaylistCompletely(it) },
                 onOpenAlbumForTrack = { viewModel.openAlbumForTrack(it) },
-                onPlayTrack = { track, list -> viewModel.playTrackFromContext(track, list) },
+                // Home rows send one song (radio); Offline sends its list (in order).
+                onPlayTrack = { track, list ->
+                    if (list.size == 1) viewModel.playRadio(track) else viewModel.playTrackFromContext(track, list)
+                },
                 onToggleSave = { viewModel.toggleSaveTrack(it) },
                 onSwipeAddToQueue = { viewModel.addTrackToQueueEnd(it) },
                 onLongClickTrack = { viewModel.openTrackOptions(it) },
@@ -1346,7 +1349,7 @@ private fun AnimatedTabContent(
                 onOpenPlaylist = { viewModel.openCarouselPlaylist(it) },
                 onImportPlaylistUrl = { viewModel.importPlaylistFromUrl(it) },
                 onOpenArtist = { viewModel.openArtistPage(it) },
-                onPlayTrack = { track, list -> viewModel.playTrackFromContext(track, list) },
+                onPlayTrack = { track, _ -> viewModel.playRadio(track) },
                 onToggleSave = { viewModel.toggleSaveTrack(it) },
                 onSwipeAddToQueue = { viewModel.addTrackToQueueEnd(it) },
                 onLongClickTrack = { viewModel.openTrackOptions(it) },

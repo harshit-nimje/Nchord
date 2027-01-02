@@ -219,6 +219,15 @@ fun SourcesAndGlyphScreen(
                                     tag = "audio_tier_${tier.name}"
                                 )
                             }
+                            val context = androidx.compose.ui.platform.LocalContext.current
+                            val output = com.example.audio.OutputCapability.current(context)
+                            if (settings.audioQualityTier == AudioQualityTier.LOSSLESS_LDAC && !output.lossless) {
+                                Text(
+                                    text = "${output.label} can't carry more than 320 kbps — lossless is skipped until the output changes",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }

@@ -473,7 +473,7 @@ fun DiscoverScreen(
                         track = track,
                         isSaved = track.id in savedIds,
                         onOpenRelease = { onOpenAlbumForTrack(track) },
-                        onPlayNow = { onPlayTrack(track, (listOf(track) + uiState.featuredTracks).distinctBy { it.id }) },
+                        onPlayNow = { onPlayTrack(track, listOf(track)) },
                         onToggleSave = { onToggleSave(track) },
                         onMoreOptions = { onLongClickTrack(track) }
                     )
@@ -630,7 +630,7 @@ fun DiscoverScreen(
                     isDownloaded = isDownloaded,
                     isUnplayable = isUnplayable,
                     downloadProgress = downloadProgress[track.id],
-                    onPlayClick = { onPlayTrack(track, visibleMoodTracks) },
+                    onPlayClick = { onPlayTrack(track, listOf(track)) },
                     onToggleSave = { onToggleSave(track) },
                     onSwipeAddToQueue = { onSwipeAddToQueue(track) },
                     onLongClick = { onLongClickTrack(track) },

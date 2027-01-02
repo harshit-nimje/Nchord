@@ -64,8 +64,18 @@ class NothingMusicRepository(
     private val downloadManager: InAppDownloadManager,
     private val isMeteredNetwork: () -> Boolean = { false }
 ) {
-    private fun streamTier(settings: com.example.data.model.GlyphSettings) =
-        if (isMeteredNetwork()) settings.mobileAudioQualityTier else settings.audioQualityTier
+    private fun streamTier(settings: com.example.data.model.GlyphSettings): com.example.data.model.AudioQualityTier {
+        val chosen = if (isMeteredNetwork()) settings.mobileAudioQualityTier else settings.audioQualityTier
+        // The phone speaker cannot carry more than 320 kbps: skip the lossless probe for it,
+        // and go back to lossless the moment a headphone or DAC is connected.
+        if (chosen == com.example.data.model.AudioQualityTier.LOSSLESS_LDAC) {
+            val context = com.example.data.remote.PlaybackSources.app
+            if (context != null && !com.example.audio.OutputCapability.losslessWorthIt(context)) {
+                return com.example.data.model.AudioQualityTier.STUDIO_320
+            }
+        }
+        return chosen
+    }
 
     private val lrcLibApi = NetworkModule.lrcLibApi
     private val spotifyAccountsApi = NetworkModule.spotifyAccountsApi
@@ -763,6 +773,19 @@ class NothingMusicRepository(
     // FULL STREAMING CATALOG, CAROUSEL, ALBUMS, ARTISTS & PLAYLISTS
     // =========================================================================
 
+    /** Songs like [seed] that are not already in [have]; other versions of a queued song are skipped. */
+    suspend fun radioFor(seed: TrackItem, have: List<TrackItem>): List<TrackItem> {
+        fun key(t: TrackItem) = t.title.substringBefore(" (").substringBefore(" [").trim().lowercase()
+        val seen = (have + seed).mapTo(HashSet()) { key(it) }
+        var picks = FullStreamEngine.fetchRadio(seed).filter { seen.add(key(it)) }
+        // Radio unavailable: the same artist is still closer than unrelated search hits.
+        if (picks.isEmpty()) {
+            picks = searchStreamingCatalog(seed.artist.substringBefore(",").trim(), limit = 25)
+                .getOrDefault(emptyList()).filter { seen.add(key(it)) }
+        }
+        return picks.take(25)
+    }
+
     suspend fun searchStreamingCatalog(query: String, limit: Int = 22): Result<List<TrackItem>> {
         return try {
             val settings = prefsStore.glyphSettingsFlow.first()
@@ -1221,6 +1244,12 @@ class NothingMusicRepository(
                 bitDepth = 24,
                 sourceType = AudioSourceType.LOCAL_FILE
             )
+        }
+        // Played to the end before: replay from disk, no network.
+        if (effectiveAttempt == 0) {
+            com.example.data.remote.PlaybackSources.app
+                ?.let { com.example.player.PlayCache.lookup(it, track.id) }
+                ?.let { return it }
         }
         val settings = prefsStore.glyphSettingsFlow.first()
         return FullStreamEngine.resolveFullLengthStream(

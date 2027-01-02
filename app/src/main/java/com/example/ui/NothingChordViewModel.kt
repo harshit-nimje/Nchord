@@ -392,6 +392,7 @@ class NothingChordViewModel(
         com.example.data.remote.YtMusicAccount.init(appContext)
         watchYtMusicAccount()
         audioEngine.onTrackEnded = { handleTrackCompleted() }
+        resumeWhenBackOnline()
         audioEngine.onSkipPrevious = { skipPrevious() }
         audioEngine.onSkipNext = { skipNext() }
         viewModelScope.launch {
@@ -1271,16 +1272,42 @@ class NothingChordViewModel(
         viewModelScope.launch { repository.prewarmTrackStream(track) }
     }
 
-    fun startTrackRadio(seedTrack: TrackItem) {
-        triggerConfirmHaptic()
-        emitFeedback("Starting Radio • ${seedTrack.title}")
-        viewModelScope.launch {
-            val res = repository.searchStreamingCatalog(
-                "${seedTrack.artist.substringBefore(",")} ${seedTrack.title}",
-                limit = 18
-            )
-            val radioQueue = (listOf(seedTrack) + res.getOrDefault(emptyList())).distinctBy { it.id }
-            playTrackFromContext(seedTrack, radioQueue, silentFeedback = true)
+    fun startTrackRadio(seedTrack: TrackItem) = playRadio(seedTrack)
+
+    // ---- Radio ----
+    private var radioOn = false
+    private var radioJob: Job? = null
+    private var skipWhenRadioLands = false
+
+    /** Play one song and let similar ones follow, instead of the list it was tapped in. */
+    fun playRadio(seedTrack: TrackItem) {
+        stopRadio()
+        playTrackFromContext(seedTrack, listOf(seedTrack))
+        radioOn = true
+        extendRadio(seedTrack)
+    }
+
+    private fun stopRadio() {
+        radioOn = false
+        skipWhenRadioLands = false
+        radioJob?.cancel()
+        radioJob = null
+    }
+
+    private fun extendRadio(seed: TrackItem) {
+        if (radioJob?.isActive == true) return
+        radioJob = viewModelScope.launch {
+            val picks = repository.radioFor(seed, _uiState.value.queue)
+            if (!radioOn) return@launch
+            if (picks.isEmpty()) emitFeedback("Couldn't load radio")
+            else {
+                _uiState.update { it.copy(queue = it.queue + picks) }
+                emitFeedback("Radio • ${picks.size} songs up next")
+            }
+            if (skipWhenRadioLands) {
+                skipWhenRadioLands = false
+                if (picks.isNotEmpty()) skipNext()
+            }
         }
     }
 
@@ -2081,7 +2108,10 @@ class NothingChordViewModel(
         val newIds = contextQueue.map { it.id }
         val oldIds = _uiState.value.queue.map { it.id }
         // Appending to the queue keeps shuffle history; a different queue resets it.
-        if (preparedQueue == null && newIds.take(oldIds.size) != oldIds) shufflePlayed.clear()
+        if (preparedQueue == null && newIds.take(oldIds.size) != oldIds) {
+            shufflePlayed.clear()
+            stopRadio()
+        }
         lyricsResyncJob?.cancel()
         streamRetryAttempt = 0
         lastLyricsTrackId = track.id
@@ -2207,7 +2237,8 @@ class NothingChordViewModel(
                 allowRetryCallback = true
             )
             if (!isOfflineVaultPlay && track.sourceType != AudioSourceType.LOCAL_FILE &&
-                !resolved.codecLabel.startsWith("FLAC")
+                !resolved.codecLabel.startsWith("FLAC") &&
+                resolved.containerLabel != com.example.player.PlayCache.LABEL
             ) {
                 launch {
                     val better = repository.findLosslessUpgrade(track) ?: return@launch
@@ -2295,6 +2326,11 @@ class NothingChordViewModel(
             }
 
             lyricsJob.join()
+        }
+    
+        if (radioOn) {
+            val s = _uiState.value
+            if (s.queue.lastIndex - s.currentQueueIndex <= 2) s.queue.lastOrNull()?.let(::extendRadio)
         }
     }
 
@@ -2406,7 +2442,10 @@ class NothingChordViewModel(
                 val wrapped = q.indices.firstOrNull { isPlayableCandidate(it) } ?: return
                 wrapped
             } else {
-                if (glyphSettings.value.automixEnabled || glyphSettings.value.endlessFlowEnabled || state.flowShuffle) {
+                if (radioOn) {
+                    skipWhenRadioLands = true
+                    extendRadio(q.last())
+                } else if (glyphSettings.value.automixEnabled || glyphSettings.value.endlessFlowEnabled || state.flowShuffle) {
                     triggerAutomixExtension(q.last())
                 }
                 return
@@ -2433,6 +2472,35 @@ class NothingChordViewModel(
         playTrackFromContext(previous, order.tracks, true, order.index, preparedQueue = order)
     }
 
+    /** A song that died for lack of network picks up where it stopped when the network returns. */
+    private fun resumeWhenBackOnline() {
+        var failedAt = 0L
+        viewModelScope.launch {
+            audioState.map { it.errorMessage != null }.distinctUntilChanged().collect { failed ->
+                failedAt = if (failed) android.os.SystemClock.elapsedRealtime() else 0L
+            }
+        }
+        val network = appContext.getSystemService(android.content.Context.CONNECTIVITY_SERVICE)
+            as? android.net.ConnectivityManager ?: return
+        val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(n: android.net.Network) {
+                viewModelScope.launch {
+                    delay(1_500L)
+                    val s = _uiState.value
+                    val track = s.queue.getOrNull(s.currentQueueIndex) ?: return@launch
+                    // Old failures stay put: music starting much later would be a surprise.
+                    if (failedAt == 0L || android.os.SystemClock.elapsedRealtime() - failedAt > 10 * 60_000L) return@launch
+                    val at = audioState.value.currentPositionMs
+                    failedAt = 0L
+                    playTrackFromContext(track, s.queue, true, s.currentQueueIndex)
+                    audioEngine.resumeFrom(at)
+                }
+            }
+        }
+        runCatching { network.registerDefaultNetworkCallback(callback) }
+        addCloseable(AutoCloseable { runCatching { network.unregisterNetworkCallback(callback) } })
+    }
+
     private fun handleTrackCompleted() {
         val state = _uiState.value
         if (state.sleepTimerRemainingMinutes == -1) {
@@ -2457,6 +2525,7 @@ class NothingChordViewModel(
 
     private fun triggerAutomixExtension(seedTrack: TrackItem, playWhenFound: Boolean = true) {
         // Skip pressed while a prefetch is running: replace it with one that plays.
+        if (!playWhenFound && radioOn) return
         if (extendJob?.isActive == true && !playWhenFound) return
         extendJob?.cancel()
         extendJob = viewModelScope.launch {
