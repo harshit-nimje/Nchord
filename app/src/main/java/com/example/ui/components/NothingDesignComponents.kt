@@ -110,6 +110,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.draw.alpha
 import com.example.ui.theme.MonoFontFamily
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -1536,32 +1537,7 @@ fun NothingSlowMarqueeText(
 ) {
     val marqueePaused = LocalMarqueePaused.current
     val shouldAttachMarquee = !marqueePaused && text.length >= minOverflowChars
-    if (shouldAttachMarquee) {
-        Text(
-            text = text,
-            style = style,
-            color = color,
-            maxLines = 1,
-            softWrap = false,
-            overflow = TextOverflow.Clip,
-            modifier = modifier
-                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                .drawWithContent {
-                    drawContent()
-                    val edge = (14.dp.toPx() / size.width).coerceAtMost(0.25f)
-                    drawRect(
-                        Brush.horizontalGradient(0f to Color.Transparent, edge to Color.Black, 1f - edge to Color.Black, 1f to Color.Transparent),
-                        blendMode = BlendMode.DstIn
-                    )
-                }
-                .basicMarquee(
-                iterations = Int.MAX_VALUE,
-                repeatDelayMillis = 3000,
-                initialDelayMillis = 3000,
-                velocity = 22.dp
-            )
-        )
-    } else {
+    if (!shouldAttachMarquee) {
         Text(
             text = text,
             style = style,
@@ -1571,7 +1547,54 @@ fun NothingSlowMarqueeText(
             overflow = TextOverflow.Ellipsis,
             modifier = modifier
         )
+        return
     }
+
+    // Measured, never assumed: a label that fits its slot gets no fade at all. Only text that is
+    // really wider than the slot (and so actually scrolls) dissolves at its trailing edge.
+    var textWidthPx by remember(text) { mutableIntStateOf(0) }
+    var slotWidthPx by remember { mutableIntStateOf(0) }
+    val scrolling = slotWidthPx > 0 && textWidthPx > slotWidthPx + 1
+    val fade by animateFloatAsState(if (scrolling) 1f else 0f, label = "marqueeFade")
+
+    Text(
+        text = text,
+        style = style,
+        color = color,
+        maxLines = 1,
+        softWrap = false,
+        overflow = TextOverflow.Clip,
+        onTextLayout = { textWidthPx = it.size.width },
+        modifier = modifier
+            .onSizeChanged { slotWidthPx = it.width }
+            .then(
+                if (fade > 0.01f) {
+                    Modifier
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            // Right edge only, and it reaches well into the text rather than
+                            // hugging the clip.
+                            val edge = (32.dp.toPx() / size.width).coerceIn(0f, 0.6f)
+                            drawRect(
+                                Brush.horizontalGradient(
+                                    0f to Color.Black,
+                                    (1f - edge) to Color.Black,
+                                    1f to Color.Transparent
+                                ),
+                                blendMode = BlendMode.DstIn,
+                                alpha = fade
+                            )
+                        }
+                } else Modifier
+            )
+            .basicMarquee(
+                iterations = Int.MAX_VALUE,
+                repeatDelayMillis = 3000,
+                initialDelayMillis = 3000,
+                velocity = 22.dp
+            )
+    )
 }
 
 fun formatTimeCode(ms: Long): String {
