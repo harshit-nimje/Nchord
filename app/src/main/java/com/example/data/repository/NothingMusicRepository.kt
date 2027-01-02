@@ -138,6 +138,11 @@ class NothingMusicRepository(
 
     val fullHistoryFlow: Flow<List<ScrobbleEntity>> = musicDao.observeFullHistory()
 
+    /** The artists of each user playlist, for the taste graph. */
+    val playlistArtistsFlow: Flow<List<List<String>>> = musicDao.observeAllPlaylistTracks().map { rows ->
+        rows.groupBy { it.playlistId }.values.map { list -> list.map { it.artist } }
+    }
+
     val pendingScrobblesCountFlow: Flow<Int> = musicDao.observePendingScrobbleCount()
 
     val scrobblerCredsFlow = prefsStore.scrobblerCredsFlow
