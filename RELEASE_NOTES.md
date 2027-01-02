@@ -1,3 +1,14 @@
+# Nchord v4.6.0
+
+- Long-press or swipe any playlist: play next, add to queue, rename, download, pin or reorder
+- Drag to reorder your playlists, with Done and Cancel
+- Liked songs sync both ways with Spotify in Spotify mode (reconnect Spotify once)
+- Swipe between settings pages, and open songs in Spotify
+- Picked for you and Try searching change things up
+- Pest control on the bugs
+
+---
+
 # Nchord v4.5.3
 
 - Marquee edge fade only on text that really overflows and scrolls
