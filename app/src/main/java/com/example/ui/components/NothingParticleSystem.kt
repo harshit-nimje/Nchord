@@ -24,7 +24,7 @@ import kotlin.math.sqrt
 
 private const val RIPPLE_MS = 1_800L
 private const val PULSE_MS = 160L
-private const val GOO_BLOBS = 5
+private const val GOO_BLOBS = 6
 
 /**
  * A quiet dot ocean. Slow swells all the time; each real drum hit sends one ripple off the cover's edge.
@@ -122,12 +122,14 @@ fun NothingParticleMatrixBackdrop(
             val g = gooSeconds
             for (i in 0 until GOO_BLOBS) {
                 val j = i * 3
-                // Slower, shorter paths keep the goo in the middle band instead of crossing the cover.
-                b[j] = size.width * (0.5f + 0.40f * sin(g * (0.070f + i * 0.019f) + phase[j]))
-                b[j + 1] = cutoff * (0.5f + 0.42f * sin(g * (0.055f + i * 0.013f) + phase[j + 1]))
-                // Breathing radius: a blob swells to its largest only briefly, never parked there.
-                val breath = 0.5f + 0.5f * sin(g * 0.14f + phase[j + 2])
-                val r = (16f + 26f * breath * breath) * density
+                val sp = 0.055f + i * 0.011f
+                // Two frequencies per axis: a drifting curve with no visible loop, never a
+                // straight sweep, and each blob moves at its own speed.
+                b[j] = size.width * (0.5f + 0.34f * sin(g * sp + phase[j]) + 0.12f * sin(g * sp * 1.7f + phase[j + 1]))
+                b[j + 1] = cutoff * (0.5f + 0.34f * sin(g * sp * 0.8f + phase[j + 1]) + 0.12f * sin(g * sp * 1.3f + phase[j]))
+                // Breathing radius: large, but only briefly — never parked at full size.
+                val breath = 0.5f + 0.5f * sin(g * 0.12f + phase[j + 2])
+                val r = (34f + 44f * breath * breath) * density
                 b[j + 2] = r * r
             }
         }
@@ -167,12 +169,14 @@ fun NothingParticleMatrixBackdrop(
                         field += blobs[j + 2] / (dx * dx + dy * dy + 1f)
                     }
                     val edge = ((field - 0.75f) / 0.8f).coerceIn(0f, 1f)
-                    val goo = edge * edge * (3f - 2f * edge) * fade
+                    // Every dot keeps a little light, so the whole field moves instead of only
+                    // the blob cores; the rest blooms wide and soft.
+                    val goo = maxOf(edge * edge * (3f - 2f * edge), 0.16f) * fade
                     drawCircle(
                         color = accentColor,
-                        radius = (1.3f + goo * 2.2f) * density,
+                        radius = (1.4f + goo * 4.4f) * density,
                         center = Offset(x, y),
-                        alpha = alpha * (0.09f + goo * 0.30f)
+                        alpha = alpha * (0.10f + goo * 0.55f)
                     )
                 } else drawCircle(
                     color = accentColor,
