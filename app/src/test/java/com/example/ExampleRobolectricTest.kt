@@ -95,7 +95,7 @@ class ExampleRobolectricTest {
         val scopes = authUri.getQueryParameter("scope").orEmpty()
         assertTrue(scopes.contains("user-library-read"))
         assertTrue(scopes.contains("user-modify-playback-state"))
-        org.junit.Assert.assertFalse(scopes.contains("user-library-modify"))
+        assertTrue(scopes.contains("user-library-modify"))
         org.junit.Assert.assertFalse(scopes.contains("playlist-modify-private"))
     }
 
@@ -966,7 +966,9 @@ class ExampleRobolectricTest {
             composeTestRule.onNodeWithTag("square_playlist_more_garbage_mix_1").performClick()
             composeTestRule.waitForIdle()
             composeTestRule.onNodeWithTag("home_playlist_manage_sheet").assertExists()
-            composeTestRule.onNodeWithTag("home_playlist_action_remove_home").performClick()
+            composeTestRule.onNodeWithTag("home_playlist_action_remove_home")
+                .performScrollTo()
+                .performClick()
             composeTestRule.waitForIdle()
             assertEquals("garbage_mix_1", removedPlaylistId)
 

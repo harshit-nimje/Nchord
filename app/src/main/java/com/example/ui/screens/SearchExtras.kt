@@ -63,6 +63,7 @@ internal fun SmartEntryCard(onClick: () -> Unit) {
     LaunchedEffect(Unit) { while (true) { delay(2800); index = (index + 1) % hints.size } }
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(ink.copy(alpha = 0.05f))
+            .border(0.75.dp, Color(0xFFD71921).copy(alpha = 0.40f), RoundedCornerShape(20.dp))
             .onGloballyPositioned { corner = it.positionInRoot() }
             .pointerInput(Unit) { awaitEachGesture { SmartSearch.origin = corner + awaitFirstDown(requireUnconsumed = false).position } }
             .clickable(onClick = onClick).padding(18.dp)

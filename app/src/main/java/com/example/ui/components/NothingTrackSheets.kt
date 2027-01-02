@@ -1,5 +1,8 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Info
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -118,8 +122,14 @@ fun NothingTrackOptionsSheet(
     onRemoveFromPlaylist: (() -> Unit)? = null,
     onEditPlaylistDetails: (() -> Unit)? = null,
     qualityLabel: String? = null,
-    onToggleAudioStats: () -> Unit = {}
+    onToggleAudioStats: () -> Unit = {},
+    onOpenInSpotify: (() -> Unit)? = null
 ) {
+    // The part of the sheet below the screen edge while half open, and where its content starts.
+    val scrollState = rememberScrollState()
+    val rootView = androidx.compose.ui.platform.LocalView.current
+    var hiddenPx by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var contentTop by androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
     val context = androidx.compose.ui.platform.LocalContext.current
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
@@ -134,10 +144,18 @@ fun NothingTrackOptionsSheet(
         shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         modifier = Modifier.testTag("track_options_bottom_sheet")
     ) {
+        // The dialog has its own window, so measure against that one.
+        val sheetView = androidx.compose.ui.platform.LocalView.current
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
+                // A fixed height keeps the sheet's resting positions still when a row expands.
+                .fillMaxHeight()
+                .onGloballyPositioned {
+                    contentTop = it.positionInWindow().y
+                    hiddenPx = (contentTop + it.size.height - sheetView.rootView.height).toInt().coerceAtLeast(0)
+                }
+                .verticalScroll(scrollState)
                 .padding(start = 22.dp, end = 22.dp, bottom = 28.dp)
         ) {
             // Song Summary Header
@@ -297,7 +315,7 @@ fun NothingTrackOptionsSheet(
                     onClick = { showDevices = !showDevices },
                     tag = "sheet_row_output_device"
                 )
-                if (showDevices) OutputDeviceSection()
+                if (showDevices) RevealOnScreen(scrollState, { contentTop }) { OutputDeviceSection() }
             }
 
             if (onDownloadOffline != null || onRemoveOffline != null) {
@@ -357,22 +375,22 @@ fun NothingTrackOptionsSheet(
                 onClick = { showInfo = !showInfo },
                 tag = "sheet_row_song_info"
             )
-            if (showInfo) {
-                val secs = track.durationMs / 1000
-                Text(
-                    text = listOf(
-                        "Title" to track.title,
-                        "Artist" to track.artist,
-                        "Album" to track.album,
-                        "Length" to "%d:%02d".format(secs / 60, secs % 60),
-                        "Source" to track.sourceType.name.replace('_', ' '),
-                        "Quality" to track.streamQualityBadge.orEmpty(),
-                        "Offline" to if (isDownloaded) "Yes" else "No"
-                    ).filter { it.second.isNotBlank() }.joinToString("\n") { "${it.first}: ${it.second}" },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.72f),
-                    modifier = Modifier.padding(start = 43.dp, bottom = 8.dp)
-                )
+            if (showInfo) RevealOnScreen(scrollState, { contentTop }) {
+                    val secs = track.durationMs / 1000
+                    Text(
+                        text = listOf(
+                            "Title" to track.title,
+                            "Artist" to track.artist,
+                            "Album" to track.album,
+                            "Length" to "%d:%02d".format(secs / 60, secs % 60),
+                            "Source" to track.sourceType.name.replace('_', ' '),
+                            "Quality" to track.streamQualityBadge.orEmpty(),
+                            "Offline" to if (isDownloaded) "Yes" else "No"
+                        ).filter { it.second.isNotBlank() }.joinToString("\n") { "${it.first}: ${it.second}" },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.72f),
+                        modifier = Modifier.padding(start = 43.dp, bottom = 8.dp)
+                    )
             }
             SheetOptionRow(
                 icon = Icons.Filled.ContentCopy,
@@ -399,6 +417,18 @@ fun NothingTrackOptionsSheet(
                 },
                 tag = "sheet_row_open_ytm"
             )
+            if (onOpenInSpotify != null) {
+                SheetOptionRow(
+                    icon = Icons.Filled.OpenInNew,
+                    title = "Open in Spotify",
+                    subtitle = null,
+                    onClick = {
+                        onOpenInSpotify()
+                        onDismiss()
+                    },
+                    tag = "sheet_row_open_spotify"
+                )
+            }
             if (onSetSleepTimer != null) {
                 val nextTimer = when (sleepTimerRemainingMinutes) {
                     null -> 15
@@ -481,6 +511,7 @@ fun NothingTrackOptionsSheet(
                     )
                 }
             }
+            Spacer(modifier = Modifier.height(with(androidx.compose.ui.platform.LocalDensity.current) { hiddenPx.toDp() }))
         }
     }
 }
@@ -517,6 +548,33 @@ private fun QuickSheetActionPill(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+/** Scrolls a just-expanded section fully into view without moving the sheet itself. */
+@Composable
+private fun RevealOnScreen(
+    scrollState: androidx.compose.foundation.ScrollState,
+    contentTop: () -> Float,
+    content: @Composable () -> Unit
+) {
+    val view = androidx.compose.ui.platform.LocalView.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    var top by androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    var height by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    Column(
+        Modifier.onGloballyPositioned {
+            top = it.positionInWindow().y
+            height = it.size.height
+        }
+    ) { content() }
+    androidx.compose.runtime.LaunchedEffect(height) {
+        if (height == 0) return@LaunchedEffect
+        kotlinx.coroutines.delay(80)
+        val overflow = top + height + with(density) { 40.dp.toPx() } - view.rootView.height
+        // Never push the row that opened it off the top.
+        val room = top - contentTop() - with(density) { 64.dp.toPx() }
+        if (overflow > 0f && room > 0f) scrollState.animateScrollBy(minOf(overflow, room))
     }
 }
 

@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+
 package com.example.ui.screens
 
 import androidx.compose.runtime.LaunchedEffect
@@ -75,6 +77,13 @@ import com.example.R
 import com.example.data.model.SpotifyPlaylistSummary
 import com.example.data.model.TrackItem
 import com.example.data.model.UserPlaylist
+import com.example.ui.PlaylistMenu
+import com.example.ui.PlaylistPlay
+import com.example.ui.PlaylistRef
+import com.example.ui.components.PlaylistActions
+import com.example.ui.components.PlaylistMenuSheet
+import com.example.ui.components.SwipeToQueue
+import androidx.compose.foundation.combinedClickable
 import com.example.data.repository.NothingMusicRepository
 import com.example.ui.components.ImportPlaylistUrlDialog
 import com.example.ui.components.NothingPlaylistMosaicCover
@@ -109,8 +118,17 @@ fun LibraryScreen(
     onToggleSave: (TrackItem) -> Unit,
     onSwipeAddToQueue: (TrackItem) -> Unit,
     onLongClickTrack: (TrackItem) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    playlistActions: PlaylistActions = PlaylistActions(),
+    libraryOrder: List<String> = emptyList(),
+    libraryHidden: Set<String> = emptySet(),
+    playlistOverrides: Map<String, Pair<String, String>> = emptyMap(),
+    onMoveItem: (sectionKeys: List<String>, key: String, step: Int) -> Unit = { _, _, _ -> },
+    onHideItem: (PlaylistRef) -> Unit = {},
+    onRestoreHidden: () -> Unit = {}
 ) {
+    var menu by remember { mutableStateOf<PlaylistMenu?>(null) }
+    var editingRef by remember { mutableStateOf<PlaylistRef?>(null) }
     var activeSegment by rememberSaveable { mutableIntStateOf(0) }
     var showCreatePlaylistDialog by rememberSaveable { mutableStateOf(false) }
     var showImportUrlDialog by rememberSaveable { mutableStateOf(false) }
@@ -129,6 +147,52 @@ fun LibraryScreen(
             isEditMode = false,
             onDismiss = { showCreatePlaylistDialog = false },
             onConfirm = { name, desc -> onCreatePlaylist(name, desc) }
+        )
+    }
+
+    menu?.let { open ->
+        val ref = open.ref
+        val isUserPlaylist = ref.key.startsWith("upl_")
+        val pinned = ref.key in pinnedItemKeys
+        val index = open.libraryKeys.indexOf(ref.key)
+        PlaylistMenuSheet(
+            title = ref.title,
+            subtitle = ref.description.ifBlank { "Library" },
+            badge = when {
+                isUserPlaylist -> "PLAYLIST"
+                ref.key.startsWith("sp_") -> "SPOTIFY PLAYLIST"
+                else -> "COLLECTION"
+            },
+            onDismiss = { menu = null },
+            onPlayNow = { playlistActions.play(ref, PlaylistPlay.NOW) },
+            onPlayNext = { playlistActions.play(ref, PlaylistPlay.NEXT) },
+            onAddToQueue = { playlistActions.play(ref, PlaylistPlay.QUEUE) },
+            onShufflePlay = { playlistActions.play(ref, PlaylistPlay.SHUFFLE) },
+            onRename = { editingRef = ref },
+            onDownload = if (ref.key == "smart_downloads") null else ({ playlistActions.download(ref) }),
+            isPinned = pinned,
+            onTogglePin = { onTogglePinItem(ref.key, ref.title) },
+            onMoveUp = if (index > 0) ({ onMoveItem(open.libraryKeys, ref.key, -1) }) else null,
+            onMoveDown = if (index >= 0 && index < open.libraryKeys.lastIndex) {
+                { onMoveItem(open.libraryKeys, ref.key, 1) }
+            } else null,
+            onRemoveFromLibrary = if (isUserPlaylist) null else ({ onHideItem(ref) }),
+            onDeletePlaylist = if (isUserPlaylist) {
+                { playlistPendingDeletion = userPlaylists.firstOrNull { "upl_${it.id}" == ref.key } }
+            } else null
+        )
+    }
+
+    editingRef?.let { ref ->
+        PlaylistEditorDialog(
+            isEditMode = true,
+            initialName = ref.title,
+            initialDescription = ref.description,
+            onDismiss = { editingRef = null },
+            onConfirm = { name, desc ->
+                playlistActions.edit(ref, name, desc)
+                editingRef = null
+            }
         )
     }
 
@@ -321,7 +385,13 @@ fun LibraryScreen(
                     onOpenUserPlaylist = onOpenUserPlaylist,
                     onOpenSpotifyPlaylist = onOpenSpotifyPlaylist,
                     onCreateClick = { showCreatePlaylistDialog = true },
-                    onImportUrlClick = { showImportUrlDialog = true }
+                    onImportUrlClick = { showImportUrlDialog = true },
+                    order = libraryOrder,
+                    hidden = libraryHidden,
+                    overrides = playlistOverrides,
+                    onQueue = { playlistActions.play(it, PlaylistPlay.QUEUE) },
+                    onMenu = { ref, keys -> menu = PlaylistMenu(ref, keys, fromLibrary = true) },
+                    onRestoreHidden = onRestoreHidden
                 )
             } else {
                 val rawList = when (segment) {
@@ -429,10 +499,31 @@ private fun PlaylistsLibraryView(
     onOpenUserPlaylist: (UserPlaylist) -> Unit,
     onOpenSpotifyPlaylist: (SpotifyPlaylistSummary) -> Unit,
     onCreateClick: () -> Unit,
-    onImportUrlClick: () -> Unit
+    onImportUrlClick: () -> Unit,
+    order: List<String>,
+    hidden: Set<String>,
+    overrides: Map<String, Pair<String, String>>,
+    onQueue: (PlaylistRef) -> Unit,
+    onMenu: (PlaylistRef, List<String>) -> Unit,
+    onRestoreHidden: () -> Unit
 ) {
-    val sortedSpotify = remember(spotifyPlaylists, pinnedKeys) {
-        spotifyPlaylists.sortedByDescending { "sp_${it.id}" in pinnedKeys }
+    // Pinned first, then the listener's own order; anything never moved stays where it was.
+    val sortedSpotify = remember(spotifyPlaylists, pinnedKeys, order, hidden, overrides) {
+        spotifyPlaylists
+            .filterNot { "sp_${it.id}" in hidden }
+            .map { sp ->
+                overrides["sp_${sp.id}"]?.let { (name, desc) -> sp.copy(name = name, description = desc) } ?: sp
+            }
+            .sortedWith(
+                compareByDescending<SpotifyPlaylistSummary> { "sp_${it.id}" in pinnedKeys }
+                    .thenBy { order.indexOf("sp_${it.id}") }
+            )
+    }
+    val sortedUser = remember(userPlaylists, pinnedKeys, order) {
+        userPlaylists.sortedWith(
+            compareByDescending<UserPlaylist> { it.isPinned || "upl_${it.id}" in pinnedKeys }
+                .thenBy { order.indexOf("upl_${it.id}") }
+        )
     }
 
     LazyColumn(
@@ -458,7 +549,13 @@ private fun PlaylistsLibraryView(
                     "$downloadedCount in-app offline songs"
                 )
             )
-        }.sortedByDescending { it.first in pinnedKeys }
+        }
+            .filterNot { it.first in hidden }
+            .map { item -> overrides[item.first]?.let { item.copy(second = it.first) } ?: item }
+            .sortedWith(
+                compareByDescending<Triple<String, String, String>> { it.first in pinnedKeys }
+                    .thenBy { order.indexOf(it.first) }
+            )
 
         items(
             items = smartItems,
@@ -467,78 +564,83 @@ private fun PlaylistsLibraryView(
         ) { (key, title, subtitle) ->
             val isPinned = key in pinnedKeys
             val isDownloads = key == "smart_downloads"
-            Row(
-                modifier = Modifier
-                    .animateItem()
-                    .riseIn()
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.04f))
-                    .border(
-                        width = if (isPinned) 1.dp else 0.75.dp,
-                        color = if (isPinned) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                        } else {
-                            MaterialTheme.colorScheme.onBackground.copy(alpha = 0.08f)
-                        },
-                        shape = RoundedCornerShape(16.dp)
-                    )
-                    .clickable {
-                        if (isDownloads) onJumpToDownloads() else onJumpToSaved()
-                    }
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .testTag("smart_library_row_$key"),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
+            val ref = PlaylistRef(key, title)
+            SwipeToQueue(onQueue = { onQueue(ref) }, modifier = Modifier.animateItem()) {
+                Row(
                     modifier = Modifier
-                        .size(52.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            if (isDownloads) {
-                                Brush.linearGradient(listOf(Color(0xFF1A2F24), Color(0xFF0E1512)))
+                        .riseIn()
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.04f))
+                        .border(
+                            width = if (isPinned) 1.dp else 0.75.dp,
+                            color = if (isPinned) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
                             } else {
-                                Brush.linearGradient(listOf(Color(0xFFD71921), Color(0xFF471217)))
+                                MaterialTheme.colorScheme.onBackground.copy(alpha = 0.08f)
+                            },
+                            shape = RoundedCornerShape(16.dp)
+                        )
+                        .combinedClickable(
+                            onClick = { if (isDownloads) onJumpToDownloads() else onJumpToSaved() },
+                            onLongClick = {
+                                onMenu(ref, smartItems.filter { (it.first in pinnedKeys) == isPinned }.map { it.first })
                             }
-                        ),
-                    contentAlignment = Alignment.Center
+                        )
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .testTag("smart_library_row_$key"),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(
-                        imageVector = if (isDownloads) Icons.Filled.DownloadDone else Icons.Filled.Favorite,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-                Spacer(modifier = Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-                IconButton(
-                    onClick = { onTogglePinItem(key, title) },
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .testTag("pin_button_$key")
-                ) {
-                    Icon(
-                        imageVector = if (isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-                        contentDescription = stringResource(R.string.cd_pin_item),
-                        tint = if (isPinned) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                        },
-                        modifier = Modifier.size(18.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(52.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (isDownloads) {
+                                    Brush.linearGradient(listOf(Color(0xFF1A2F24), Color(0xFF0E1512)))
+                                } else {
+                                    Brush.linearGradient(listOf(Color(0xFFD71921), Color(0xFF471217)))
+                                }
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isDownloads) Icons.Filled.DownloadDone else Icons.Filled.Favorite,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onBackground
+                        )
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(
+                        onClick = { onTogglePinItem(key, title) },
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("pin_button_$key")
+                    ) {
+                        Icon(
+                            imageVector = if (isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                            contentDescription = stringResource(R.string.cd_pin_item),
+                            tint = if (isPinned) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                            },
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }
@@ -582,102 +684,109 @@ private fun PlaylistsLibraryView(
             }
         }
 
-        if (userPlaylists.isNotEmpty()) {
+        if (sortedUser.isNotEmpty()) {
             items(
-                items = userPlaylists,
+                items = sortedUser,
                 key = { "upl_${it.id}" },
                 contentType = { "user_playlist_row" }
             ) { pl ->
                 val pinKey = "upl_${pl.id}"
                 val isPinned = pl.isPinned || pinKey in pinnedKeys
-                Row(
-                    modifier = Modifier
-                        .animateItem()
-                        .riseIn()
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.04f))
-                        .border(
-                            width = if (isPinned) 1.dp else 0.75.dp,
-                            color = if (isPinned) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-                            } else {
-                                MaterialTheme.colorScheme.onBackground.copy(alpha = 0.08f)
-                            },
-                            shape = RoundedCornerShape(16.dp)
-                        )
-                        .clickable { onOpenUserPlaylist(pl) }
-                        .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp)
-                        .testTag("user_playlist_row_${pl.id}"),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    NothingPlaylistMosaicCover(
-                        artworkUrl = pl.coverArtworkUrl,
-                        mosaicUrls = pl.mosaicUrls,
-                        sizeDp = 54.dp,
-                        cornerRadiusDp = 12.dp
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = pl.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = buildString {
-                                if (isPinned) append("PINNED • ")
-                                append("${pl.trackCount} songs")
-                                when {
-                                    !pl.spotifyPlaylistId.isNullOrBlank() -> append(" • Spotify")
-                                    !pl.youtubePlaylistId.isNullOrBlank() -> append(" • YTM")
-                                    pl.description.isNotBlank() -> append(" • ${pl.description}")
+                val ref = PlaylistRef(pinKey, pl.name, pl.description)
+                SwipeToQueue(onQueue = { onQueue(ref) }, modifier = Modifier.animateItem()) {
+                    Row(
+                        modifier = Modifier
+                            .riseIn()
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(MaterialTheme.colorScheme.onBackground.copy(alpha = 0.04f))
+                            .border(
+                                width = if (isPinned) 1.dp else 0.75.dp,
+                                color = if (isPinned) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                                } else {
+                                    MaterialTheme.colorScheme.onBackground.copy(alpha = 0.08f)
+                                },
+                                shape = RoundedCornerShape(16.dp)
+                            )
+                            .combinedClickable(
+                                onClick = { onOpenUserPlaylist(pl) },
+                                onLongClick = {
+                                    onMenu(ref, sortedUser.filter { (it.isPinned || "upl_${it.id}" in pinnedKeys) == isPinned }.map { "upl_${it.id}" })
                                 }
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (isPinned) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-
-                    IconButton(
-                        onClick = { onTogglePinItem(pinKey, pl.name) },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("pin_playlist_${pl.id}")
+                            )
+                            .padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp)
+                            .testTag("user_playlist_row_${pl.id}"),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(
-                            imageVector = if (isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-                            contentDescription = stringResource(R.string.cd_pin_item),
-                            tint = if (isPinned) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                            },
-                            modifier = Modifier.size(18.dp)
+                        NothingPlaylistMosaicCover(
+                            artworkUrl = pl.coverArtworkUrl,
+                            mosaicUrls = pl.mosaicUrls,
+                            sizeDp = 54.dp,
+                            cornerRadiusDp = 12.dp
                         )
-                    }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = pl.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = buildString {
+                                    if (isPinned) append("PINNED • ")
+                                    append("${pl.trackCount} songs")
+                                    when {
+                                        !pl.spotifyPlaylistId.isNullOrBlank() -> append(" • Spotify")
+                                        !pl.youtubePlaylistId.isNullOrBlank() -> append(" • YTM")
+                                        pl.description.isNotBlank() -> append(" • ${pl.description}")
+                                    }
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (isPinned) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
 
-                    IconButton(
-                        onClick = { onRequestDeletePlaylist(pl) },
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("delete_playlist_${pl.id}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.DeleteOutline,
-                            contentDescription = stringResource(R.string.cd_delete_playlist),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
-                            modifier = Modifier.size(19.dp)
-                        )
+                        IconButton(
+                            onClick = { onTogglePinItem(pinKey, pl.name) },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("pin_playlist_${pl.id}")
+                        ) {
+                            Icon(
+                                imageVector = if (isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                                contentDescription = stringResource(R.string.cd_pin_item),
+                                tint = if (isPinned) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                },
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { onRequestDeletePlaylist(pl) },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("delete_playlist_${pl.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteOutline,
+                                contentDescription = stringResource(R.string.cd_delete_playlist),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -700,69 +809,84 @@ private fun PlaylistsLibraryView(
             ) { sp ->
                 val pinKey = "sp_${sp.id}"
                 val isPinned = pinKey in pinnedKeys
-                Row(
-                    modifier = Modifier
-                        .animateItem()
-                        .riseIn()
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(
-                            if (isPinned) {
-                                MaterialTheme.colorScheme.onBackground.copy(alpha = 0.04f)
-                            } else {
-                                Color.Transparent
-                            }
-                        )
-                        .clickable { onOpenSpotifyPlaylist(sp) }
-                        .padding(horizontal = 8.dp, vertical = 8.dp)
-                        .testTag("lib_spotify_playlist_${sp.id}"),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    NothingPlaylistMosaicCover(
-                        artworkUrl = sp.imageUrl.orEmpty(),
-                        mosaicUrls = emptyList(),
-                        sizeDp = 52.dp,
-                        cornerRadiusDp = 12.dp
-                    )
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = sp.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.onBackground,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "${sp.trackCount} songs • ${sp.ownerName}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    IconButton(
-                        onClick = { onTogglePinItem(pinKey, sp.name) },
+                val ref = PlaylistRef(pinKey, sp.name, sp.description)
+                SwipeToQueue(onQueue = { onQueue(ref) }, modifier = Modifier.animateItem()) {
+                    Row(
                         modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("pin_spotify_${sp.id}")
+                            .riseIn()
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(
+                                if (isPinned) {
+                                    MaterialTheme.colorScheme.onBackground.copy(alpha = 0.04f)
+                                } else {
+                                    Color.Transparent
+                                }
+                            )
+                            .combinedClickable(
+                                onClick = { onOpenSpotifyPlaylist(sp) },
+                                onLongClick = {
+                                    onMenu(ref, sortedSpotify.filter { ("sp_${it.id}" in pinnedKeys) == isPinned }.map { "sp_${it.id}" })
+                                }
+                            )
+                            .padding(horizontal = 8.dp, vertical = 8.dp)
+                            .testTag("lib_spotify_playlist_${sp.id}"),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        NothingPlaylistMosaicCover(
+                            artworkUrl = sp.imageUrl.orEmpty(),
+                            mosaicUrls = emptyList(),
+                            sizeDp = 52.dp,
+                            cornerRadiusDp = 12.dp
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = sp.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onBackground,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${sp.trackCount} songs • ${sp.ownerName}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        IconButton(
+                            onClick = { onTogglePinItem(pinKey, sp.name) },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("pin_spotify_${sp.id}")
+                        ) {
+                            Icon(
+                                imageVector = if (isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
+                                contentDescription = stringResource(R.string.cd_pin_item),
+                                tint = if (isPinned) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                },
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                         Icon(
-                            imageVector = if (isPinned) Icons.Filled.PushPin else Icons.Outlined.PushPin,
-                            contentDescription = stringResource(R.string.cd_pin_item),
-                            tint = if (isPinned) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                            },
-                            modifier = Modifier.size(18.dp)
+                            imageVector = Icons.Filled.ChevronRight,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    Icon(
-                        imageVector = Icons.Filled.ChevronRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                }
+            }
+        }
+
+        if (hidden.isNotEmpty()) {
+            item(key = "restore_hidden") {
+                TextButton(onClick = onRestoreHidden, modifier = Modifier.testTag("restore_hidden_playlists")) {
+                    Text("Show ${hidden.size} removed")
                 }
             }
         }

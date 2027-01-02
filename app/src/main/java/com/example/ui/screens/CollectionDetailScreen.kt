@@ -1,5 +1,15 @@
 package com.example.ui.screens
 
+import androidx.compose.material.icons.filled.DragHandle
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -93,22 +103,76 @@ fun CollectionDetailScreen(
     onOpenArtist: (String) -> Unit,
     onRenameUserPlaylist: (playlistId: String, name: String, desc: String) -> Unit,
     onDeleteUserPlaylist: (playlistId: String) -> Unit,
-    onMovePlaylistTrack: (playlistId: String, fromIdx: Int, toIdx: Int) -> Unit,
-    onRemovePlaylistTrack: (playlistId: String, trackId: String) -> Unit,
+    onSavePlaylistOrder: (playlistId: String, trackIds: List<String>) -> Unit,
     onRemoveCollectionFromHome: ((CollectionPageState) -> Unit)? = null,
     onDeleteCollectionPermanently: ((CollectionPageState) -> Unit)? = null,
     modifier: Modifier = Modifier,
     likedTracks: List<TrackItem> = emptyList()
 ) {
-    BackHandler(onBack = onBack)
-
     val isUserPlaylist = page.type == CollectionPageType.USER_PLAYLIST && page.userPlaylistId != null
     val isArtist = page.type == CollectionPageType.ARTIST
     val isManageablePlaylist = page.type == CollectionPageType.USER_PLAYLIST ||
         page.type == CollectionPageType.CURATED_PLAYLIST ||
         page.type == CollectionPageType.SPOTIFY_PLAYLIST ||
         page.type == CollectionPageType.YOUTUBE_PLAYLIST
-    var isReorderMode by remember(page.id) { mutableStateOf(false) }
+    // Reordering works on a draft: Done saves it, Cancel or Back throws it away.
+    var draft by remember(page.id) { mutableStateOf<List<TrackItem>?>(null) }
+    val isReorderMode = draft != null
+    val listState = rememberLazyListState()
+    var draggingId by remember(page.id) { mutableStateOf<String?>(null) }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+
+    BackHandler { if (draft != null) draft = null else onBack() }
+
+    fun moveInDraft(from: Int, to: Int) {
+        val current = draft ?: return
+        if (from !in current.indices || to !in current.indices) return
+        draft = current.toMutableList().apply { add(to, removeAt(from)) }
+    }
+
+    fun onDrag(dy: Float) {
+        dragOffset += dy
+        val rows = listState.layoutInfo.visibleItemsInfo
+        val key = "reorder_$draggingId"
+        val me = rows.firstOrNull { it.key == key } ?: return
+        val centre = (me.offset + me.size / 2 + dragOffset).toInt()
+        val target = rows.firstOrNull {
+            it.key != key && (it.key as? String)?.startsWith("reorder_") == true &&
+                centre in it.offset..(it.offset + it.size)
+        } ?: return
+        val tracks = draft ?: return
+        // Keep the scroll position put when the first visible row is part of the swap.
+        val first = listState.firstVisibleItemIndex
+        if (me.index == first || target.index == first) {
+            listState.requestScrollToItem(first, listState.firstVisibleItemScrollOffset)
+        }
+        moveInDraft(
+            tracks.indexOfFirst { it.id == draggingId },
+            tracks.indexOfFirst { "reorder_${it.id}" == target.key }
+        )
+        dragOffset += (me.offset - target.offset).toFloat()
+    }
+
+    // Scroll while a row is held against the top or bottom edge.
+    LaunchedEffect(draggingId) {
+        while (draggingId != null) {
+            withFrameNanos { }
+            val info = listState.layoutInfo
+            val me = info.visibleItemsInfo.firstOrNull { it.key == "reorder_$draggingId" } ?: continue
+            val top = me.offset + dragOffset
+            val bottom = top + me.size
+            val floor = info.viewportEndOffset - info.afterContentPadding
+            val step = when {
+                top < info.viewportStartOffset + me.size -> (top - info.viewportStartOffset - me.size) / 6f
+                bottom > floor -> (bottom - floor) / 6f
+                else -> 0f
+            }
+            if (step != 0f) {
+                dragOffset += listState.scrollBy(step.coerceIn(-28f, 28f))
+                onDrag(0f)
+            }
+        }
+    }
     var showMetadataEditor by remember { mutableStateOf(false) }
     var showRemoveDeleteDialog by remember { mutableStateOf(false) }
 
@@ -117,9 +181,9 @@ fun CollectionDetailScreen(
         unplayableTrackIds,
         downloadedTrackIds,
         hideUnplayableSongs,
-        isReorderMode
+        draft
     ) {
-        if (!hideUnplayableSongs || isReorderMode) {
+        draft ?: if (!hideUnplayableSongs) {
             page.tracks
         } else {
             page.tracks.filter { track ->
@@ -140,7 +204,8 @@ fun CollectionDetailScreen(
         PlaylistEditorDialog(
             isEditMode = true,
             initialName = page.title,
-            initialDescription = page.subtitle,
+            // The subtitle falls back to the song count, which isn't a description.
+            initialDescription = page.subtitle.takeUnless { it == "${page.tracks.size} songs" }.orEmpty(),
             onDismiss = { showMetadataEditor = false },
             onConfirm = { newName, newDesc ->
                 onRenameUserPlaylist(pid, newName, newDesc)
@@ -225,6 +290,7 @@ fun CollectionDetailScreen(
     }
 
     LazyColumn(
+        state = listState,
         modifier = modifier
             .fillMaxSize()
             .testTag("collection_detail_screen"),
@@ -270,7 +336,18 @@ fun CollectionDetailScreen(
                                             MaterialTheme.colorScheme.surface
                                         }
                                     )
-                                    .clickable { isReorderMode = !isReorderMode }
+                                    .clickable {
+                                        val current = draft
+                                        if (current == null) {
+                                            draft = page.tracks
+                                        } else {
+                                            if (current.map { it.id } != page.tracks.map { it.id }) {
+                                                onSavePlaylistOrder(page.userPlaylistId!!, current.map { it.id })
+                                            }
+                                            draggingId = null
+                                            draft = null
+                                        }
+                                    }
                                     .padding(horizontal = 14.dp, vertical = 8.dp)
                                     .testTag("toggle_playlist_reorder_button"),
                                 contentAlignment = Alignment.Center
@@ -299,7 +376,17 @@ fun CollectionDetailScreen(
                                 }
                             }
 
-                            Box(
+                            if (isReorderMode) {
+                                TextButton(
+                                    onClick = {
+                                        draggingId = null
+                                        draft = null
+                                    },
+                                    modifier = Modifier.testTag("cancel_playlist_reorder_button")
+                                ) {
+                                    Text("Cancel", color = MaterialTheme.colorScheme.onBackground)
+                                }
+                            } else Box(
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
                                     .clip(CircleShape)
@@ -620,13 +707,17 @@ fun CollectionDetailScreen(
         } else {
             itemsIndexed(
                 items = displayedTracks,
-                key = { idx, track -> "${page.id}_${idx}_${track.id}" },
+                key = { idx, track -> if (isReorderMode) "reorder_${track.id}" else "${page.id}_${idx}_${track.id}" },
                 contentType = { _, _ -> if (isUserPlaylist && isReorderMode) "reorder_track_row" else "track_row" }
             ) { idx, track ->
                 if (isUserPlaylist && isReorderMode) {
-                    val pid = page.userPlaylistId!!
+                    val dragged = draggingId == track.id
                     Row(
-                        modifier = Modifier
+                        modifier = (if (dragged) {
+                            Modifier.zIndex(1f).graphicsLayer { translationY = dragOffset }
+                        } else {
+                            Modifier.animateItem()
+                        })
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 4.dp)
                             .clip(RoundedCornerShape(16.dp))
@@ -634,6 +725,29 @@ fun CollectionDetailScreen(
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Icon(
+                            imageVector = Icons.Filled.DragHandle,
+                            contentDescription = "Drag to reorder",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("drag_handle_${track.id}")
+                                .pointerInput(track.id) {
+                                    detectDragGestures(
+                                        onDragStart = {
+                                            dragOffset = 0f
+                                            draggingId = track.id
+                                        },
+                                        onDrag = { change, amount ->
+                                            change.consume()
+                                            onDrag(amount.y)
+                                        },
+                                        onDragEnd = { draggingId = null },
+                                        onDragCancel = { draggingId = null }
+                                    )
+                                }
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = track.title,
@@ -651,19 +765,19 @@ fun CollectionDetailScreen(
                             )
                         }
                         IconButton(
-                            onClick = { onMovePlaylistTrack(pid, idx, idx - 1) },
+                            onClick = { moveInDraft(idx, idx - 1) },
                             enabled = idx > 0
                         ) {
                             Icon(Icons.Filled.ArrowUpward, contentDescription = "Move up")
                         }
                         IconButton(
-                            onClick = { onMovePlaylistTrack(pid, idx, idx + 1) },
-                            enabled = idx < page.tracks.lastIndex
+                            onClick = { moveInDraft(idx, idx + 1) },
+                            enabled = idx < displayedTracks.lastIndex
                         ) {
                             Icon(Icons.Filled.ArrowDownward, contentDescription = "Move down")
                         }
                         IconButton(
-                            onClick = { onRemovePlaylistTrack(pid, track.id) }
+                            onClick = { draft = draft?.filterNot { it.id == track.id } }
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.DeleteOutline,

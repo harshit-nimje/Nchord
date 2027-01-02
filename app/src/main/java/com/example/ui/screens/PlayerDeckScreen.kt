@@ -1511,9 +1511,10 @@ private fun LivePlayerBackdropStage(
         modifier = Modifier.fillMaxSize()
     )
     NothingParticleMatrixBackdrop(
-        isPlaying = activeAudio.isPlaying && !activeAudio.isBuffering,
-        visible = isArtworkFocused && glyphReactive,
-        beatMap = activeAudio.beatMap,
+        // Ripples off still shows the dot matrix, silent, in the cover colour.
+        isPlaying = glyphReactive && activeAudio.isPlaying && !activeAudio.isBuffering,
+        visible = isArtworkFocused,
+        beatMap = activeAudio.beatMap.takeIf { glyphReactive },
         positionMs = activeAudio.currentPositionMs,
         playbackSpeed = activeAudio.playbackSpeed,
         accentColor = accentColor,
@@ -1524,7 +1525,7 @@ private fun LivePlayerBackdropStage(
         staticCutoffYPx = staticCutoffYPx,
         onFrameRendered = onFrameRendered,
         // Spotify mode keeps the gooey field only until our own analysis of the song arrives.
-        gooey = com.example.data.remote.PlaybackSources.spotifyOnly && activeAudio.beatMap == null,
+        gooey = glyphReactive && com.example.data.remote.PlaybackSources.spotifyOnly && activeAudio.beatMap == null,
         modifier = Modifier.fillMaxSize()
     )
 }
@@ -1858,6 +1859,8 @@ private fun SyncedLyricsStage(
     val glowColor = remember(accentColor, baseOnBg) {
         lerp(baseOnBg, accentColor, 0.32f)
     }
+    // Dark text means a light page, where a strong accent halo smears the words.
+    val lightPage = baseOnBg.red < 0.5f
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Sync Calibration & Mode Strip
@@ -2043,9 +2046,9 @@ private fun SyncedLyricsStage(
                                         fontWeight = FontWeight.Bold,
                                         color = lerp(baseOnBg.copy(alpha = restAlpha), baseOnBg, litNow),
                                         shadow = if (litNow > 0f) Shadow(
-                                            color = glowColor.copy(alpha = 0.5f * litNow),
+                                            color = glowColor.copy(alpha = (if (lightPage) 0.16f else 0.5f) * litNow),
                                             offset = Offset.Zero,
-                                            blurRadius = 22f
+                                            blurRadius = if (lightPage) 10f else 22f
                                         ) else null
                                     )
                                 ) {

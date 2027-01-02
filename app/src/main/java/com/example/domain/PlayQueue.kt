@@ -18,6 +18,17 @@ data class PlayQueue<T>(
     /** Ahead of everything already queued. */
     fun playNext(track: T) = insert(index + 1, track)
 
+    /** A whole list, in order, ahead of everything already queued. */
+    fun playNextAll(list: List<T>) = insertAll(index + 1, list)
+
+    /** A whole list, in order, behind everything already queued. */
+    fun addAllToQueue(list: List<T>) = insertAll(index + 1 + pending.size, list)
+
+    private fun insertAll(at: Int, list: List<T>) = copy(
+        tracks = tracks.toMutableList().apply { addAll(at.coerceIn(0, size), list) },
+        queued = pending.size + list.size
+    )
+
     private fun insert(at: Int, track: T) = copy(
         tracks = tracks.toMutableList().apply { add(at.coerceIn(0, size), track) },
         queued = pending.size + 1

@@ -28,6 +28,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import com.example.ui.PlaylistPlay
+import com.example.ui.PlaylistRef
+import com.example.ui.toRef
+import com.example.ui.components.PlaylistActions
+import com.example.ui.components.PlaylistEditorDialog
+import com.example.ui.components.PlaylistMenuSheet
+import com.example.ui.components.SwipeToQueue
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -145,6 +152,7 @@ fun DiscoverScreen(
     onDeleteRecentTilePlaylist: (RecentGridTile) -> Unit = {},
     onRemoveCarouselPlaylistFromHome: (SuggestedPlaylist) -> Unit = {},
     onDeleteCarouselPlaylist: (SuggestedPlaylist) -> Unit = {},
+    playlistActions: PlaylistActions = PlaylistActions(),
     crates: Map<String, SuggestedPlaylist> = emptyMap(),
     onFillCrate: (SuggestedPlaylist) -> Unit = {},
     onOpenAlbumForTrack: (TrackItem) -> Unit,
@@ -207,11 +215,14 @@ fun DiscoverScreen(
         uiState.vinylPressingPlaylists.filterNot { isSuggestedPlaylistHidden(it, hiddenPlaylistKeys) }
     }
 
+    var editingRef by remember { mutableStateOf<PlaylistRef?>(null) }
+
     managedRecentTile?.let { targetTile ->
         val canDelete = targetTile.kind == RecentTileKind.USER_PLAYLIST ||
             targetTile.kind == RecentTileKind.SPOTIFY_PLAYLIST ||
             targetTile.kind == RecentTileKind.CURATED_PLAYLIST
-        HomePlaylistManageSheet(
+        val ref = targetTile.toRef()
+        PlaylistMenuSheet(
             title = targetTile.title,
             subtitle = when (targetTile.kind) {
                 RecentTileKind.USER_PLAYLIST -> "Personal Playlist • Library & Home"
@@ -220,53 +231,55 @@ fun DiscoverScreen(
                 else -> "Pinned Shortcut • Home Grid"
             },
             badge = targetTile.kind.name.replace('_', ' '),
-            canShuffle = false,
-            canDeletePermanently = canDelete,
             onDismiss = { managedRecentTile = null },
-            onPlayNow = {
-                managedRecentTile = null
-                onOpenRecentTile(targetTile)
-            },
-            onShufflePlay = {},
-            onRemoveFromHome = {
-                managedRecentTile = null
-                onRemoveRecentTileFromHome(targetTile)
-            },
-            onDeletePlaylist = {
-                managedRecentTile = null
-                onDeleteRecentTilePlaylist(targetTile)
-            }
+            onPlayNow = { playlistActions.play(ref, PlaylistPlay.NOW) },
+            onPlayNext = { playlistActions.play(ref, PlaylistPlay.NEXT) },
+            onAddToQueue = { playlistActions.play(ref, PlaylistPlay.QUEUE) },
+            onShufflePlay = { playlistActions.play(ref, PlaylistPlay.SHUFFLE) },
+            onRename = { editingRef = ref },
+            onDownload = { playlistActions.download(ref) },
+            onRemoveFromHome = { onRemoveRecentTileFromHome(targetTile) },
+            onDeletePlaylist = if (canDelete) {
+                { onDeleteRecentTilePlaylist(targetTile) }
+            } else null
         )
     }
 
     managedCarouselPlaylist?.let { targetPl ->
-        HomePlaylistManageSheet(
+        val ref = targetPl.toRef()
+        PlaylistMenuSheet(
             title = targetPl.title,
             subtitle = targetPl.subtitle.ifBlank { "${targetPl.trackCount} tracks" },
             badge = targetPl.badge.ifBlank { "PLAYLIST" },
-            canShuffle = true,
-            canDeletePermanently = true,
             onDismiss = { managedCarouselPlaylist = null },
-            onPlayNow = {
-                managedCarouselPlaylist = null
-                onPlayCarouselPlaylist(targetPl, false)
-            },
-            onShufflePlay = {
-                managedCarouselPlaylist = null
-                onPlayCarouselPlaylist(targetPl, true)
-            },
-            onRemoveFromHome = {
-                managedCarouselPlaylist = null
-                onRemoveCarouselPlaylistFromHome(targetPl)
-            },
-            onDeletePlaylist = {
-                managedCarouselPlaylist = null
-                onDeleteCarouselPlaylist(targetPl)
+            onPlayNow = { onPlayCarouselPlaylist(targetPl, false) },
+            onPlayNext = { playlistActions.play(ref, PlaylistPlay.NEXT) },
+            onAddToQueue = { playlistActions.play(ref, PlaylistPlay.QUEUE) },
+            onShufflePlay = { onPlayCarouselPlaylist(targetPl, true) },
+            onRename = { editingRef = ref },
+            onDownload = { playlistActions.download(ref) },
+            onRemoveFromHome = { onRemoveCarouselPlaylistFromHome(targetPl) },
+            onDeletePlaylist = { onDeleteCarouselPlaylist(targetPl) }
+        )
+    }
+
+    editingRef?.let { ref ->
+        PlaylistEditorDialog(
+            isEditMode = true,
+            initialName = ref.title,
+            initialDescription = ref.description,
+            onDismiss = { editingRef = null },
+            onConfirm = { name, desc ->
+                playlistActions.edit(ref, name, desc)
+                editingRef = null
             }
         )
     }
 
+    // Picked for you deals a new hand from your best matches every three hours.
+    val rotation = System.currentTimeMillis() / (3 * 60 * 60 * 1000L)
     val pickedSpotlightTrack = remember(
+        rotation,
         uiState.featuredTracks,
         uiState.moodTracks,
         offlineTracks,
@@ -289,7 +302,9 @@ fun DiscoverScreen(
                     (tr.isPlayable && tr.id !in unplayableTrackIds) ||
                         tr.id in downloadedTrackIds
                 }
-                playableFirst ?: if (hideUnplayableSongs) null else ranked.firstOrNull()
+                ranked.filter { it.isPlayable && it.id !in unplayableTrackIds }
+                    .take(18).shuffled(kotlin.random.Random(rotation)).firstOrNull()
+                    ?: playableFirst ?: if (hideUnplayableSongs) null else ranked.firstOrNull()
             }
         }
     }
@@ -301,6 +316,7 @@ fun DiscoverScreen(
             profile = tasteProfile,
             unplayableIds = unplayableTrackIds
         ).filter { it.isPlayable && it.id !in unplayableTrackIds }
+            .take(18).shuffled(kotlin.random.Random(rotation))
         (listOf(first) + rest).distinctBy { it.id }.take(6)
     }
 
@@ -420,6 +436,7 @@ fun DiscoverScreen(
                             managedRecentTile = tile
                         }
                     },
+                    onQueueTile = { playlistActions.play(it.toRef(), PlaylistPlay.QUEUE) },
                     modifier = Modifier.padding(horizontal = 20.dp)
                 )
             }
@@ -662,6 +679,7 @@ private fun RecentPlaylistsCompactGrid(
     tiles: List<RecentGridTile>,
     onClickTile: (RecentGridTile) -> Unit,
     onLongPressTile: (RecentGridTile) -> Unit,
+    onQueueTile: (RecentGridTile) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val rows = remember(tiles) { tiles.take(8).chunked(2) }
@@ -678,12 +696,14 @@ private fun RecentPlaylistsCompactGrid(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 pair.forEach { tile ->
-                    RecentCompactPlaylistTile(
-                        tile = tile,
-                        onClick = { onClickTile(tile) },
-                        onLongPress = { onLongPressTile(tile) },
-                        modifier = Modifier.weight(1f)
-                    )
+                    SwipeToQueue(onQueue = { onQueueTile(tile) }, modifier = Modifier.weight(1f)) {
+                        RecentCompactPlaylistTile(
+                            tile = tile,
+                            onClick = { onClickTile(tile) },
+                            onLongPress = { onLongPressTile(tile) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
                 if (pair.size == 1) {
                     Spacer(modifier = Modifier.weight(1f))
@@ -1387,145 +1407,3 @@ private fun isSuggestedPlaylistHidden(pl: SuggestedPlaylist, hiddenKeys: Set<Str
     val ext = pl.externalPlaylistId
     return ext != null && (ext in hiddenKeys || "sp_$ext" in hiddenKeys)
 }
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun HomePlaylistManageSheet(
-    title: String,
-    subtitle: String,
-    badge: String,
-    canShuffle: Boolean,
-    canDeletePermanently: Boolean,
-    onDismiss: () -> Unit,
-    onPlayNow: () -> Unit,
-    onShufflePlay: () -> Unit,
-    onRemoveFromHome: () -> Unit,
-    onDeletePlaylist: () -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = Color(0xFF111216),
-        contentColor = Color.White,
-        shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp),
-        modifier = Modifier.testTag("home_playlist_manage_sheet")
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 22.dp, end = 22.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(
-                text = badge.uppercase(),
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontFamily = MonoFontFamily,
-                    letterSpacing = 1.2.sp
-                ),
-                color = Color(0xFFD71921)
-            )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
-                color = Color.White,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.62f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-            HorizontalDivider(color = Color.White.copy(alpha = 0.10f))
-
-            PlaylistSheetActionRow(
-                icon = Icons.Filled.PlayArrow,
-                label = "Play Now",
-                sublabel = "Start immediate playback from first track",
-                tint = Color.White,
-                tag = "home_playlist_action_play",
-                onClick = onPlayNow
-            )
-
-            if (canShuffle) {
-                PlaylistSheetActionRow(
-                    icon = Icons.Filled.Shuffle,
-                    label = "Shuffle Crate",
-                    sublabel = "Randomize order and start playing",
-                    tint = Color.White,
-                    tag = "home_playlist_action_shuffle",
-                    onClick = onShufflePlay
-                )
-            }
-
-            PlaylistSheetActionRow(
-                icon = Icons.Filled.RemoveCircleOutline,
-                label = "Remove from Home",
-                sublabel = "Dismiss this playlist from your Home screen shelves",
-                tint = Color.White.copy(alpha = 0.90f),
-                tag = "home_playlist_action_remove_home",
-                onClick = onRemoveFromHome
-            )
-
-            if (canDeletePermanently) {
-                HorizontalDivider(color = Color.White.copy(alpha = 0.08f))
-                PlaylistSheetActionRow(
-                    icon = Icons.Filled.DeleteOutline,
-                    label = "Delete Playlist",
-                    sublabel = "Permanently remove this playlist from NChord & Library",
-                    tint = Color(0xFFD71921),
-                    tag = "home_playlist_action_delete",
-                    onClick = onDeletePlaylist
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PlaylistSheetActionRow(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
-    sublabel: String,
-    tint: Color,
-    tag: String,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 11.dp)
-            .testTag(tag),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = tint,
-            modifier = Modifier.size(22.dp)
-        )
-        Spacer(modifier = Modifier.width(14.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = tint
-            )
-            Text(
-                text = sublabel,
-                style = MaterialTheme.typography.bodySmall,
-                color = Color.White.copy(alpha = 0.56f)
-            )
-        }
-    }
-}
-
